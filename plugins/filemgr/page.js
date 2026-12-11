@@ -87,6 +87,7 @@
     activeTabId: 0,
   }
   let filterSeq = 0
+  let browseRenderKey = ''
   const RECURSIVE_FILTERS = new Set(['image', 'doc', 'code', 'archive'])
   const FILTER_LABELS = { image: '图片', doc: '文档', code: '代码', archive: '压缩包', dir: '文件夹', all: '全部' }
   let tabSeq = 0
@@ -418,6 +419,22 @@
     }
   }
 
+  function syncBrowseActive({ ensureVisible = false, block = 'nearest' } = {}) {
+    const list = $('browse-list')
+    if (!list) return
+    const activePath = state.file && state.file.path ? state.file.path.toLowerCase() : ''
+    let hit = null
+    for (const row of list.querySelectorAll('.row[data-path]')) {
+      const on = !!activePath && (row.dataset.path || '').toLowerCase() === activePath
+      row.classList.toggle('active', on)
+      row.setAttribute('aria-current', on ? 'true' : 'false')
+      if (on) hit = row
+    }
+    if (ensureVisible && hit && typeof hit.scrollIntoView === 'function') {
+      hit.scrollIntoView({ block })
+    }
+  }
+
   // 左栏 = 文件夹浏览器（双栏时）。渲染当前目录的条目，支持列表与网格双视图。
   function drawBrowse() {
     const crumbs = clear($('browse-crumbs'))
@@ -436,7 +453,13 @@
       crumbs.append(el('span', { text: '选择一个位置' }))
     }
 
-    const list = clear($('browse-list'))
+    const listEl = $('browse-list')
+    const nextKey = `${state.path || ''}|${state.filter}|${state.viewMode}`
+    const keepScroll = browseRenderKey === nextKey
+    const savedScrollTop = keepScroll ? listEl.scrollTop : 0
+    browseRenderKey = nextKey
+
+    const list = clear(listEl)
     list.classList.toggle('grid-view', state.viewMode === 'grid')
     if (thumbObserver) { thumbObserver.disconnect(); thumbObserver = null }
     thumbQueue.length = 0
@@ -580,6 +603,13 @@
       }
     }
     $('browse-up').disabled = !upTarget()
+    if (keepScroll) {
+      list.scrollTop = savedScrollTop
+    } else if (state.file && state.file.path) {
+      syncBrowseActive({ ensureVisible: true, block: 'center' })
+    } else {
+      list.scrollTop = 0
+    }
   }
 
   // 把上栏高度写进 CSS 变量 --side-h。只有双栏时 .workspace 会用它，
@@ -591,7 +621,7 @@
     if (split) split.setAttribute('aria-valuenow', String(height))
   }
 
-  function drawSide() {
+  function drawSide(opts = {}) {
     document.body.dataset.layout = state.layout
     applySideHeight()
     // 必须告诉宿主当前是单栏还是双栏：宿主按 layout==='double' 才把面板放宽
@@ -626,7 +656,7 @@
     $('recent-clear').hidden = !state.recent.length
     $('path-line').textContent = state.file ? state.file.path : (state.path || '')
     $('path-line').title = $('path-line').textContent
-    drawBrowse()
+    if (!opts.skipBrowse) drawBrowse()
     updateFileMeta()
     updatePinBtn()
   }
@@ -894,9 +924,10 @@
       state.filterPath === state.path &&
       Array.isArray(state.filterEntries) &&
       state.filterEntries.some(e => e.path.toLowerCase() === row.path.toLowerCase())
-    if (state.layout === 'double' && (inActiveRecFilter || (state.entries.length &&
-        dirOf(state.path || '').toLowerCase() === dirOf(row.path).toLowerCase()))) {
-      // 同一个目录或当前递归分类结果里换文件：只高亮 + 换右栏，不动左栏
+    const sameBrowseList = state.layout === 'double' && (inActiveRecFilter || (state.entries.length &&
+        dirOf(state.path || '').toLowerCase() === dirOf(row.path).toLowerCase()))
+    if (sameBrowseList) {
+      // 同一个目录或当前递归分类结果里换文件：只原地切换高亮并保持滚动位置，不重建列表 DOM
     } else {
       state.path = dirOf(row.path)
       state.entries = []
@@ -910,9 +941,15 @@
     }
     state.kind = row.kind
     say(`${row.ext || '未知'} · ${bytes(row.size)}`)
-    drawSide(); drawCrumbs(); updateFileMeta()
+    if (sameBrowseList) {
+      drawSide({ skipBrowse: true })
+      syncBrowseActive({ ensureVisible: true, block: 'nearest' })
+    } else {
+      drawSide()
+    }
+    drawCrumbs(); updateFileMeta()
     const recentRow = await call('preview.remember', { path: row.path }).catch(() => null)
-    if (recentRow) { state.recent = recentRow.recent; drawSide() }
+    if (recentRow) { state.recent = recentRow.recent; drawSide({ skipBrowse: true }) }
     const view = clear($('view'))
     view.append(el('p', { role: 'status', text: `正在读取 ${row.name}…` }))
     const badge = `${row.ext || '未知'} · ${bytes(row.size)} · ${when(row.mtime)}`
@@ -2021,7 +2058,9 @@
   // 每个分组头就是一条标签，带条目计数；点标签收起/展开该组。
   // state.view === 'all' 时显示全部分组；否则只显示选中的那一组（选中组强制展开）。
   const drawList = () => {
-    const list = clear($('list'))
+    const listEl = $('list')
+    const savedStashTop = listEl.scrollTop
+    const list = clear(listEl)
     const buckets = []
     const push = (key, label) => {
       if (state.view !== 'all' && String(state.view) !== key) return
@@ -2108,6 +2147,7 @@
       }
       list.append(det)
     }
+    list.scrollTop = savedStashTop
   }
 
   // 构造单个暂存条目微卡片
