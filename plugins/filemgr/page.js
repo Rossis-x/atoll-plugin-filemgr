@@ -687,7 +687,12 @@
     }
   }
 
-  const dirOf = p => String(p).replace(/[\\/][^\\/]*$/, '') || String(p)
+  const dirOf = p => {
+    const s = String(p || '').replace(/[\\/]+$/, '')
+    const d = s.replace(/[\\/][^\\/]*$/, '')
+    if (!d) return String(p || '')
+    return /^[A-Za-z]:$/.test(d) ? d + '\\' : d
+  }
 
   // ---------------------------------------------------------------- 常用文件夹浮层
 
@@ -727,7 +732,7 @@
 
   function favItem(f, isPinned) {
     return el('button', { type: 'button', class: 'fav-item', title: f.path,
-      onclick: guard(async () => { $('fav-pop').hidden = true; await openDir(f.path) }) },
+      onclick: guard(async () => { $('fav-pop').hidden = true; await openPath(f.path) }) },
       [
         el('span', { class: isPinned ? 'fav-pin' : 'fav-folder' }, [isPinned ? Icons.uiIcon('pin', 13) : Icons.fileIcon(f.name || '', true, 14)]),
         el('span', { class: 'fav-name', text: f.name || f.path }),
@@ -938,6 +943,7 @@
         const treeRow = await call('preview.tree', { path: state.path }).catch(() => null)
         if (treeRow) { state.parent = treeRow.parent; state.entries = treeRow.entries }
       }
+      syncActiveTab(state.path)
     }
     state.kind = row.kind
     say(`${row.ext || '未知'} · ${bytes(row.size)}`)
@@ -1721,7 +1727,7 @@
 
   // ---------------------------------------------------------------- 事件绑定
 
-  $('refresh').onclick = guard(() => state.file ? openFile(state.file.path) : (state.path ? openDir(state.path) : boot()))
+  $('refresh').onclick = guard(() => state.file ? openFile(state.file.path) : (state.path ? openDir(state.path) : bootPreview()))
   $('browse-refresh').onclick = guard(async () => {
     if (!state.path) return
     const keepFilter = state.filter
@@ -1930,11 +1936,24 @@
     if (Number.isFinite(row.sideW)) state.sideW = row.sideW
     drawSide()
     updatePinBtn()
-    // 打开上次浏览过的文件夹（持久化在 prefs.json 的 recent[0]），重启/重载后仍回到上次位置；
-    // 没有最近记录时回落到默认 home（后端返回的第一个根 = 用户目录），不写死本机路径。
-    const last = state.recent[0] || state.home || state.roots[0]?.path || ''
-    if (last) await openDir(last)
-    else { clear($('view')).append(el('p', { class: 'note', text: '没有可访问的根目录。' })); say('就绪') }
+    // 打开上次浏览过的目录或文件（持久化在 prefs.json 的 recent[0]）：
+    // 若上次停在预览文件上，openPath 会自动打开其所在目录并恢复预览，避免对文件路径调 preview.tree 报「不是目录」；
+    // 若上次路径已被删/移动，按「父目录 → home → 首个根」逐级兜底，绝不在冷启动弹红框。
+    const last = state.recent[0] || ''
+    const cands = [last, last ? dirOf(last) : '', state.home, state.roots[0]?.path || '']
+      .filter((v, i, arr) => v && arr.indexOf(v) === i)
+    let opened = false
+    for (const target of cands) {
+      try {
+        await openPath(target)
+        opened = true
+        break
+      } catch { /* 继续尝试下一个兜底路径 */ }
+    }
+    if (!opened) {
+      clear($('view')).append(el('p', { class: 'note', text: '没有可访问的根目录。' }))
+      say('就绪')
+    }
   }
 
 
