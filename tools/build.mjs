@@ -1,8 +1,8 @@
-// 打包「文件管理」插件为 .fish-plugin（zip 容器），并生成可直接加载的开发目录。
+// 打包「文件管理」插件为 .atoll-plugin（zip 容器），并生成可直接加载的开发目录。
 // 用法：node tools/build.mjs [输出目录]
 // 产物：
-//   <out>/jassdingk.filemgr.fish-plugin  整包（FISH Dock「从文件安装」直接用）
-//   <out>/filemgr/                       开发加载目录（含 plugin.json，指向本仓文件）
+//   <out>/jassdingk.filemgr.atoll-plugin  整包（Atoll「从文件安装」直接用）
+//   <out>/filemgr/                        开发加载目录（含 plugin.json，指向本仓文件）
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
@@ -67,13 +67,13 @@ function stage(out) {
     schema: 1,
     id: PLUGIN.id,
     name: PLUGIN.name,
-    version: '1.2.1',
+    version: '1.3.0',
     hostApi: 1,
     platforms: ['windows-x86_64'],
     storage: { directory: PLUGIN.directory, dataSchema: 1 },
     backend: { runtime: 'node', entry: `plugins/${PLUGIN.key}/backend.mjs` },
     capabilities: PLUGIN.capabilities,
-    pages: [{ id: 'main', title: PLUGIN.name, entry: `plugins/${PLUGIN.key}/page.html` }, { id: 'stash', title: '文件暂存', entry: `plugins/${PLUGIN.key}/panel.html` }],
+    pages: [{ id: 'main', title: PLUGIN.name, entry: `plugins/${PLUGIN.key}/page.html` }],
     files: manifestFiles,
   }
   const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8')
@@ -154,7 +154,7 @@ const { versions, manifest, manifestBytes } = stage(devDir)
 
 // 开发目录的 plugin.json 需要把自身也登记进去（自我引用），发行 zip 则不含
 const packaged = new Map([['plugin.json', manifestBytes], ...[...versions].sort((a, b) => a[0].localeCompare(b[0]))])
-const target = path.join(outDir, `${PLUGIN.id}.fish-plugin`)
+const target = path.join(outDir, `${PLUGIN.id}.atoll-plugin`)
 fs.mkdirSync(outDir, { recursive: true })
 fs.writeFileSync(target, zip([...packaged]))
 
