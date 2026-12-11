@@ -3,7 +3,10 @@
 // 不会出现“大透明框里一个小球”。
 ;(function () {
   const $ = s => document.querySelector(s)
-  const FD = window.FishDock
+  const FD = window.Atoll || window.FishDock
+  if (FD && FD.theme && typeof FD.theme.follow === 'function') {
+    try { FD.theme.follow(true) } catch (_) {}
+  }
   const call = (m, p) => (FD && typeof FD.call === 'function') ? FD.call(m, p) : Promise.reject(new Error('no bridge'))
   const ICON = it => {
     const name = (it.name || String(it.path || '').split(/[\\/]/).pop() || '').toLowerCase()

@@ -3,6 +3,23 @@
   'use strict'
 
   const $ = id => document.getElementById(id)
+  const bridge = () => window.Atoll || window.FishDock
+  const Icons = window.FmIcons || {
+    fileIcon: () => document.createTextNode(''),
+    uiIcon: () => document.createTextNode(''),
+    fileCategory: () => 'file',
+    filterBucket: () => 'other',
+    isPreviewableImage: () => false,
+  }
+  const hydrateUiIcons = (root = document) => {
+    for (const slot of root.querySelectorAll('[data-ui-ico]')) {
+      const name = slot.dataset.uiIco
+      const size = Number(slot.dataset.uiSize) || 14
+      slot.replaceChildren(Icons.uiIcon(name, size))
+    }
+    const brand = $('fm-brand-ico')
+    if (brand && !brand.firstChild) brand.append(Icons.uiIcon('brand', 18))
+  }
   const el = (tag, props = {}, children = []) => {
     const node = document.createElement(tag)
     for (const [key, value] of Object.entries(props)) {
@@ -55,6 +72,98 @@
     // 文件夹列表的多选集合（存绝对路径）。点击单行与框选都往这里写，
     // 它是临时状态，不进 prefs.json：换目录就清空。
     browseSel: new Set(),
+    // 方向 A UI 状态：列表/网格视图、类型筛选、上下/左右分栏、暂存栏折叠、多目录标签页
+    viewMode: 'list',
+    filter: 'all',
+    filterEntries: null,
+    filterPath: '',
+    filterTotal: 0,
+    filterTrunc: false,
+    filterLoading: false,
+    splitMode: 'vertical',
+    splitSideW: 380,
+    stashCollapsed: false,
+    tabs: [],
+    activeTabId: 0,
+  }
+  let filterSeq = 0
+  const RECURSIVE_FILTERS = new Set(['image', 'doc', 'code', 'archive'])
+  const FILTER_LABELS = { image: '图片', doc: '文档', code: '代码', archive: '压缩包', dir: '文件夹', all: '全部' }
+  let tabSeq = 0
+  const MAX_TABS = 8
+  const SPLIT_W_MIN = 240, SPLIT_W_MAX = 680, SPLIT_W_DEFAULT = 380
+  const clampSplitW = n => (!Number.isFinite(n) || n <= 0 ? SPLIT_W_DEFAULT : Math.round(Math.min(SPLIT_W_MAX, Math.max(SPLIT_W_MIN, n))))
+
+  // 网格视图小图缩略图按需加载（LRU 缓存 + 限并发 + IntersectionObserver）
+  const THUMB_MAX_BYTES = 300 * 1024
+  const THUMB_CACHE_LIMIT = 80
+  const thumbCache = new Map()
+  const thumbQueue = []
+  let thumbRunning = 0
+  let thumbObserver = null
+
+  function thumbMime(name) {
+    const ext = extOf(name)
+    return ({
+      png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+      webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif', ico: 'image/x-icon', svg: 'image/svg+xml',
+    })[ext] || 'image/png'
+  }
+
+  function pumpThumbs() {
+    while (thumbRunning < 3 && thumbQueue.length) {
+      const job = thumbQueue.shift()
+      if (!job.slot.isConnected) continue
+      const cached = thumbCache.get(job.path)
+      if (cached) {
+        applyThumb(job.slot, cached, job.name)
+        continue
+      }
+      thumbRunning++
+      call('preview.raw', { path: job.path, offset: 0, limit: 360 * 1024 })
+        .then(row => {
+          if (!row || !row.base64) return
+          const url = `data:${thumbMime(job.name)};base64,${row.base64}`
+          if (thumbCache.size >= THUMB_CACHE_LIMIT) {
+            const firstKey = thumbCache.keys().next().value
+            if (firstKey !== undefined) thumbCache.delete(firstKey)
+          }
+          thumbCache.set(job.path, url)
+          if (job.slot.isConnected) applyThumb(job.slot, url, job.name)
+        })
+        .catch(() => { /* 缩略图加载失败保留 SVG 图标即可 */ })
+        .finally(() => {
+          thumbRunning--
+          pumpThumbs()
+        })
+    }
+  }
+
+  function applyThumb(slot, url, name) {
+    slot.replaceChildren(el('img', { src: url, alt: name, class: 'grid-thumb-img', loading: 'lazy', draggable: 'false' }))
+    slot.classList.add('has-thumb')
+  }
+
+  function observeThumb(slot, entry) {
+    if (!entry || entry.isDir || !Icons.isPreviewableImage(entry.name)) return
+    if (!entry.size || entry.size > THUMB_MAX_BYTES) return
+    const cached = thumbCache.get(entry.path)
+    if (cached) { applyThumb(slot, cached, entry.name); return }
+    if (!thumbObserver && typeof IntersectionObserver !== 'undefined') {
+      thumbObserver = new IntersectionObserver(entries => {
+        for (const it of entries) {
+          if (!it.isIntersecting) continue
+          thumbObserver.unobserve(it.target)
+          const p = it.target.dataset.thumbPath
+          const n = it.target.dataset.thumbName
+          if (p) { thumbQueue.push({ slot: it.target, path: p, name: n }); pumpThumbs() }
+        }
+      }, { root: $('browse-list'), rootMargin: '120px' })
+    }
+    slot.dataset.thumbPath = entry.path
+    slot.dataset.thumbName = entry.name
+    if (thumbObserver) thumbObserver.observe(slot)
+    else { thumbQueue.push({ slot, path: entry.path, name: entry.name }); pumpThumbs() }
   }
 
 
@@ -75,7 +184,7 @@
     if (typeof error === 'string') return error
     if (typeof error.message === 'string' && error.message) return error.message
     if (typeof error.code === 'string') {
-      if (error.code === 'UNKNOWN_METHOD') return '插件后台版本过旧，请重启 FISH Dock 让新版本代码生效'
+      if (error.code === 'UNKNOWN_METHOD') return '插件后台版本过旧，请重启 Atoll 让新版本代码生效'
       if (error.code === 'NOT_ACTIVE') return '插件尚未启用，请到设置页开启'
       return error.code
     }
@@ -85,7 +194,9 @@
   const call = async (method, params = {}) => {
     let row
     try {
-      row = await FishDock.call(method, params)
+      const api = bridge()
+      if (!api || typeof api.call !== 'function') throw new Error('宿主桥不可用，请刷新页面或重启 Atoll')
+      row = await api.call(method, params)
     } catch (error) {
       // 宿主 IPC 本身失败（页面票据失效、宿主拒绝等）也统一成人话
       throw new Error(text(error) || '与插件后台通信失败')
@@ -151,21 +262,163 @@
   // 表头：显示当前排序键与方向（▲/▼）。列宽与 .filelist .row 的 6 列保持一致。
   function drawHead() {
     const head = $('browse-head')
-    if (!head) return
-    head.hidden = !state.path
-    for (const btn of head.querySelectorAll('button[data-sort]')) {
-      const on = btn.dataset.sort === state.sortKey
-      btn.classList.toggle('on', on)
-      btn.dataset.dir = on ? (state.sortDir > 0 ? 'asc' : 'desc') : ''
+    if (head) {
+      head.hidden = !state.path || state.viewMode === 'grid'
+      for (const btn of head.querySelectorAll('button[data-sort]')) {
+        const on = btn.dataset.sort === state.sortKey
+        btn.classList.toggle('on', on)
+        btn.dataset.dir = on ? (state.sortDir > 0 ? 'asc' : 'desc') : ''
+      }
     }
     const hb = $('browse-hidden')
     if (hb) {
       hb.classList.toggle('on', state.showHidden)
       hb.title = state.showHidden ? '当前显示隐藏项，点击回到只显示常规文件' : '隐藏以 . 开头的文件和 node_modules、dist 等目录'
     }
+    const listBtn = $('btn-view-list'), gridBtn = $('btn-view-grid')
+    if (listBtn) { listBtn.classList.toggle('on', state.viewMode === 'list'); listBtn.setAttribute('aria-pressed', String(state.viewMode === 'list')) }
+    if (gridBtn) { gridBtn.classList.toggle('on', state.viewMode === 'grid'); gridBtn.setAttribute('aria-pressed', String(state.viewMode === 'grid')) }
+    const filterBar = $('browse-filters')
+    if (filterBar) {
+      for (const b of filterBar.querySelectorAll('.filter-pill[data-filter]')) {
+        b.classList.toggle('on', b.dataset.filter === state.filter)
+      }
+    }
   }
 
-  // 左栏 = 文件夹浏览器（双栏时）。渲染当前目录的条目，点目录进目录、点文件在右栏预览。
+  function tabLabelOf(p) {
+    if (!p) return '新标签'
+    const clean = String(p).replace(/[\\/]+$/, '')
+    const parts = clean.split(/[\\/]/).filter(Boolean)
+    return parts.length ? parts[parts.length - 1] : clean
+  }
+
+  function syncActiveTab(p) {
+    if (!p) return
+    if (!state.tabs.length) {
+      const id = ++tabSeq
+      state.tabs.push({ id, path: p, label: tabLabelOf(p) })
+      state.activeTabId = id
+    } else {
+      const cur = state.tabs.find(t => t.id === state.activeTabId) || state.tabs[0]
+      cur.path = p
+      cur.label = tabLabelOf(p)
+      state.activeTabId = cur.id
+    }
+    drawTabs()
+  }
+
+  function drawTabs() {
+    const box = $('browse-tabs-list')
+    if (!box) return
+    clear(box)
+    const canClose = state.tabs.length > 1
+    for (const tab of state.tabs) {
+      const active = tab.id === state.activeTabId
+      const closeBtn = canClose ? el('span', {
+        class: 'tab-close', role: 'button', tabindex: '0', title: '关闭标签页', 'aria-label': '关闭标签页',
+        onclick: ev => { ev.stopPropagation(); closeTab(tab.id) },
+        onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); closeTab(tab.id) } },
+      }, [Icons.uiIcon('close', 11)]) : null
+      box.append(el('button', {
+        type: 'button',
+        role: 'tab',
+        'aria-selected': active ? 'true' : 'false',
+        class: 'browse-tab' + (active ? ' active' : ''),
+        title: tab.path || tab.label,
+        onclick: guard(() => switchTab(tab.id)),
+        onauxclick: ev => { if (ev.button === 1 && state.tabs.length > 1) { ev.preventDefault(); closeTab(tab.id) } },
+      }, [
+        el('span', { class: 'tab-ico' }, [Icons.fileIcon(tab.label, true, 13)]),
+        el('span', { class: 'tab-label', text: tab.label }),
+        closeBtn,
+      ].filter(Boolean)))
+    }
+    const newBtn = $('btn-new-tab')
+    if (newBtn) newBtn.disabled = state.tabs.length >= MAX_TABS
+  }
+
+  async function switchTab(id) {
+    if (id === state.activeTabId) return
+    const tab = state.tabs.find(t => t.id === id)
+    if (!tab) return
+    state.activeTabId = id
+    drawTabs()
+    if (tab.path) await openDir(tab.path)
+  }
+
+  function createTab() {
+    if (state.tabs.length >= MAX_TABS) return
+    const target = state.path || state.home || state.roots[0]?.path || ''
+    const id = ++tabSeq
+    state.tabs.push({ id, path: target, label: tabLabelOf(target) })
+    state.activeTabId = id
+    drawTabs()
+    if (target && target !== state.path) guard(() => openDir(target))()
+  }
+
+  function closeTab(id) {
+    if (state.tabs.length <= 1) return
+    const idx = state.tabs.findIndex(t => t.id === id)
+    if (idx < 0) return
+    state.tabs.splice(idx, 1)
+    if (state.activeTabId === id) {
+      const next = state.tabs[Math.max(0, idx - 1)] || state.tabs[0]
+      state.activeTabId = next.id
+      drawTabs()
+      if (next.path && next.path !== state.path) guard(() => openDir(next.path))()
+    } else {
+      drawTabs()
+    }
+  }
+
+  function clearFilterCache() {
+    filterSeq++
+    state.filterEntries = null
+    state.filterPath = ''
+    state.filterTotal = 0
+    state.filterTrunc = false
+    state.filterLoading = false
+  }
+
+  async function runCategoryFilter(category) {
+    if (!state.path || !RECURSIVE_FILTERS.has(category)) {
+      clearFilterCache()
+      drawBrowse()
+      return
+    }
+    const seq = ++filterSeq
+    const targetPath = state.path
+    state.filterLoading = true
+    state.filterEntries = null
+    state.filterPath = targetPath
+    state.filterTotal = 0
+    state.filterTrunc = false
+    drawBrowse()
+    try {
+      const row = await call('preview.filter', {
+        path: targetPath,
+        filter: category,
+        showHidden: state.showHidden,
+        limit: 400,
+      })
+      if (seq !== filterSeq || state.filter !== category || state.path !== targetPath) return
+      state.filterLoading = false
+      state.filterEntries = Array.isArray(row.entries) ? row.entries : []
+      state.filterPath = targetPath
+      state.filterTotal = Number(row.total) || state.filterEntries.length
+      state.filterTrunc = !!row.truncated
+      drawBrowse()
+    } catch (error) {
+      if (seq !== filterSeq) return
+      state.filterLoading = false
+      state.filterEntries = null
+      drawBrowse()
+      bad(error && error.message ? error.message : String(error))
+    }
+  }
+
+  // 左栏 = 文件夹浏览器（双栏时）。渲染当前目录的条目，支持列表与网格双视图。
   function drawBrowse() {
     const crumbs = clear($('browse-crumbs'))
     if (state.path) {
@@ -175,7 +428,7 @@
       let walk = base
       for (const part of state.path.slice(base.length).split(/[\\/]/).filter(Boolean)) {
         walk = walk.replace(/[\\/]+$/, '') + '\\' + part
-        crumbs.append(el('span', { text: '/' }))
+        crumbs.append(el('span', { class: 'crumb-sep' }, [Icons.uiIcon('chevronRight', 12)]))
         const target = walk
         crumbs.append(el('button', { type: 'button', onclick: guard(() => openDir(target)) }, part))
       }
@@ -184,8 +437,21 @@
     }
 
     const list = clear($('browse-list'))
-    // 先按「隐藏项」过滤，再按当前排序键排。目录永远排在最前面。
-    const rows = state.entries.filter(e => state.showHidden || !isHiddenEntry(e)).slice()
+    list.classList.toggle('grid-view', state.viewMode === 'grid')
+    if (thumbObserver) { thumbObserver.disconnect(); thumbObserver = null }
+    thumbQueue.length = 0
+
+    // 先按「隐藏项」与「类型胶囊」过滤，再按当前排序键排。目录永远排在最前面。
+    const baseRows = state.entries.filter(e => state.showHidden || !isHiddenEntry(e))
+    const isRecCat = RECURSIVE_FILTERS.has(state.filter)
+    const hasRecResult = isRecCat && state.filterPath === state.path && Array.isArray(state.filterEntries)
+    const rows = (
+      state.filter === 'all'
+        ? baseRows
+        : hasRecResult
+          ? state.filterEntries
+          : baseRows.filter(e => Icons.filterBucket(e) === state.filter)
+    ).slice()
     const dir = state.sortDir
     const key = state.sortKey
     rows.sort((a, b) => {
@@ -199,39 +465,59 @@
       return r * dir
     })
     drawHead()
+
+    const summary = $('browse-summary')
+    if (summary) {
+      if (!state.path) summary.textContent = ''
+      else if (isRecCat && state.filterLoading) summary.textContent = `正在扫描「${FILTER_LABELS[state.filter] || state.filter}」…`
+      else if (hasRecResult) {
+        const lbl = FILTER_LABELS[state.filter] || state.filter
+        summary.textContent = state.filterTrunc
+          ? `${lbl} · 显示前 ${rows.length} 项（含子目录）`
+          : `${lbl} · ${rows.length} 项（含子目录）`
+      } else if (state.filter !== 'all') summary.textContent = `筛选 ${rows.length} / ${baseRows.length} 项`
+      else summary.textContent = `${rows.filter(r => r.isDir).length} 目录 · ${rows.filter(r => !r.isDir).length} 文件`
+    }
+
     if (!state.path) {
       list.append(el('p', { class: 'empty', text: '还没有打开文件夹' }))
     } else if (!rows.length) {
-      list.append(el('p', {
-        class: 'empty',
-        text: state.entries.length ? '这个目录里的项都被隐藏了，点「隐藏项」查看' : '这个目录是空的',
-      }))
+      const msg = isRecCat && state.filterLoading
+        ? `正在当前目录及子目录中查找${FILTER_LABELS[state.filter] || ''}文件…`
+        : state.filter !== 'all'
+          ? `当前目录及子目录中没有找到${FILTER_LABELS[state.filter] || '匹配'}项`
+          : (state.entries.length ? '这个目录里的项都被隐藏了，点「隐藏项」查看' : '这个目录是空的')
+      list.append(el('p', { class: 'empty', text: msg }))
     } else {
-      if (state.parent) {
-        list.append(el('button', {
-          type: 'button', class: 'row dir',
-          onclick: guard(() => openDir(state.parent)),
-        }, [el('span', { class: 'add' }), el('span', { class: 'ni' }), el('span', { class: 'nm', text: '..' }), el('span', { class: 'st', text: '文件夹' }), el('span', { class: 'sz' }), el('span', { class: 'dt' })]))
-      }
-      for (const entry of rows) {
-        // 当前正在预览的文件高亮，让"选中态"一眼可见
-        const active = !entry.isDir && state.file && state.file.path === entry.path
-        // 已在暂存区/某分组里的文件：打上归属标记，方便识别"加过没加过"。
-        // 注意：暂存项里存的是 posix 斜杠（F:/x/y），目录枚举回来是反斜杠（F:\x\y），必须归一化再比。
-        const norm = s => String(s || '').replace(/\\/g, '/').toLowerCase()
-        const entryKey = entry.isDir ? '' : norm(entry.path)
-        const stashed = entryKey ? state.items.find(i => norm(i.path) === entryKey) : null
-        {
+      const norm = s => String(s || '').replace(/\\/g, '/').toLowerCase()
+      const stashMap = new Map()
+      for (const it of state.items) stashMap.set(norm(it.path), it)
+
+      if (state.viewMode === 'grid') {
+        if (state.parent && state.filter === 'all') {
+          list.append(el('button', {
+            type: 'button', class: 'row dir grid-card parent-card',
+            onclick: guard(() => openDir(state.parent)),
+          }, [
+            el('div', { class: 'grid-thumb' }, [Icons.fileIcon('..', true, 34, { parent: true })]),
+            el('span', { class: 'grid-name', text: '返回上一级' }),
+            el('span', { class: 'grid-meta', text: '..' }),
+          ]))
+        }
+        for (const entry of rows) {
+          const active = !entry.isDir && state.file && state.file.path === entry.path
+          const stashed = entry.isDir ? null : (stashMap.get(norm(entry.path)) || null)
           const stashBtn = el('span', {
             class: 'add', role: 'button', tabindex: '0',
             title: '加入暂存区', 'aria-label': '加入暂存',
             onclick: ev => { ev.stopPropagation(); guard(() => addToStash(entry.path))() },
             onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); guard(() => addToStash(entry.path))() } },
-          }, '＋')
+          }, [Icons.uiIcon('plus', 12)])
+          const thumb = el('div', { class: 'grid-thumb' }, [Icons.fileIcon(entry.name, entry.isDir, 36)])
+          observeThumb(thumb, entry)
           list.append(el('button', {
             type: 'button',
-            class: 'row' + (entry.isDir ? ' dir' : '') + (active ? ' active' : '') + (stashed ? ' stashed' : '') + (state.browseSel.has(entry.path) ? ' sel' : ''),
-            // 框选用：把绝对路径挂在行上，框选/拖动时按 path 匹配，重绘也不会丢选择。
+            class: 'row grid-card' + (entry.isDir ? ' dir' : '') + (active ? ' active' : '') + (stashed ? ' stashed' : '') + (state.browseSel.has(entry.path) ? ' sel' : ''),
             dataset: { path: entry.path },
             'aria-current': active ? 'true' : 'false',
             'aria-stashed': stashed ? 'true' : 'false',
@@ -240,9 +526,50 @@
             onclick: guard(() => entry.isDir ? openDir(entry.path) : pickFile(entry.path)),
           }, [
             stashBtn,
-            el('span', { class: 'ni' }),
+            stashed ? el('span', { class: 'stash-badge grid-badge', text: stashed.group || '已暂存' }) : null,
+            thumb,
+            el('span', { class: 'grid-name', text: entry.name }),
+            el('span', { class: 'grid-meta', text: entry.isDir ? '文件夹' : (entry.relDir ? `${entry.relDir} · ${bytes(entry.size) || typeOf(entry)}` : (bytes(entry.size) || typeOf(entry))) }),
+          ].filter(Boolean)))
+        }
+      } else {
+        if (state.parent) {
+          list.append(el('button', {
+            type: 'button', class: 'row dir',
+            onclick: guard(() => openDir(state.parent)),
+          }, [
+            el('span', { class: 'add' }),
+            el('span', { class: 'ni' }, [Icons.fileIcon('..', true, 16, { parent: true })]),
+            el('span', { class: 'nm' }, [el('span', { class: 'nmt', text: '..' })]),
+            el('span', { class: 'st', text: '上级目录' }),
+            el('span', { class: 'sz' }),
+            el('span', { class: 'dt' }),
+          ]))
+        }
+        for (const entry of rows) {
+          const active = !entry.isDir && state.file && state.file.path === entry.path
+          const stashed = entry.isDir ? null : (stashMap.get(norm(entry.path)) || null)
+          const stashBtn = el('span', {
+            class: 'add', role: 'button', tabindex: '0',
+            title: '加入暂存区', 'aria-label': '加入暂存',
+            onclick: ev => { ev.stopPropagation(); guard(() => addToStash(entry.path))() },
+            onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); guard(() => addToStash(entry.path))() } },
+          }, [Icons.uiIcon('plus', 12)])
+          list.append(el('button', {
+            type: 'button',
+            class: 'row' + (entry.isDir ? ' dir' : '') + (active ? ' active' : '') + (stashed ? ' stashed' : '') + (state.browseSel.has(entry.path) ? ' sel' : ''),
+            dataset: { path: entry.path },
+            'aria-current': active ? 'true' : 'false',
+            'aria-stashed': stashed ? 'true' : 'false',
+            'aria-selected': state.browseSel.has(entry.path) ? 'true' : 'false',
+            title: stashed ? `${entry.path}\n已在暂存区${stashed.group ? `（分组：${stashed.group}）` : '（未分组）'}` : entry.path,
+            onclick: guard(() => entry.isDir ? openDir(entry.path) : pickFile(entry.path)),
+          }, [
+            stashBtn,
+            el('span', { class: 'ni' }, [Icons.fileIcon(entry.name, entry.isDir, 16)]),
             el('span', { class: 'nm' }, [
               el('span', { class: 'nmt', text: entry.name }),
+              entry.relDir ? el('span', { class: 'rel-dir', text: entry.relDir, title: entry.relDir }) : null,
               stashed ? el('span', { class: 'stash-badge', text: stashed.group ? `已暂存·${stashed.group}` : '已暂存' }) : null,
             ].filter(Boolean)),
             el('span', { class: 'st', text: typeOf(entry) }),
@@ -270,8 +597,9 @@
     // 必须告诉宿主当前是单栏还是双栏：宿主按 layout==='double' 才把面板放宽
     // （settings.js 里 WIDE_W），否则一律按 extension-compact 的 620px 走。
     // 高度不用管，宿主注入的 bridge 会 ResizeObserver 盯 main 自动上报。
-    if (typeof FishDock !== 'undefined' && typeof FishDock.setLayout === 'function') {
-      try { FishDock.setLayout(state.layout) } catch { /* 宿主注入的 bridge 不可用时忽略 */ }
+    const api = bridge()
+    if (api && typeof api.setLayout === 'function') {
+      try { api.setLayout(state.layout) } catch { /* 宿主注入的 bridge 不可用时忽略 */ }
     }
 
     const roots = clear($('roots'))
@@ -368,16 +696,14 @@
   }
 
   function favItem(f, isPinned) {
-    // 注意：el 只接受 (tag, props, children) 三个参数，多传的会被静默丢弃。
-    // 这里必须把所有子节点包成一个数组，否则整行只剩一个空按钮（名字/删除键全没）。
     return el('button', { type: 'button', class: 'fav-item', title: f.path,
       onclick: guard(async () => { $('fav-pop').hidden = true; await openDir(f.path) }) },
       [
-        isPinned ? el('span', { class: 'fav-pin', text: '📌' }) : null,
+        el('span', { class: isPinned ? 'fav-pin' : 'fav-folder' }, [isPinned ? Icons.uiIcon('pin', 13) : Icons.fileIcon(f.name || '', true, 14)]),
         el('span', { class: 'fav-name', text: f.name || f.path }),
-        el('span', { class: 'fav-del', text: '✕', title: '从列表中移除',
-          onclick(event) { event.stopPropagation(); guard(() => removeFav(f.path))() } }),
-      ].filter(Boolean))
+        el('span', { class: 'fav-del', title: '从列表中移除',
+          onclick(event) { event.stopPropagation(); guard(() => removeFav(f.path))() } }, [Icons.uiIcon('close', 12)]),
+      ])
   }
 
   async function removeFav(target) {
@@ -394,9 +720,9 @@
     const curPath = state.path
     if (!curPath) { btn.hidden = true; return }
     const isPinned = state.pinned.some(p => p.path === curPath)
-    btn.textContent = isPinned ? '📌' : '📌'
-    btn.style.opacity = isPinned ? '1' : '.4'
-    btn.title = isPinned ? '取消固定' : '固定当前文件夹'
+    btn.classList.toggle('pinned', isPinned)
+    btn.setAttribute('aria-pressed', String(isPinned))
+    btn.title = isPinned ? '取消固定当前文件夹' : '固定当前文件夹'
     btn.hidden = false
   }
 
@@ -420,10 +746,17 @@
   function drawDir() {
     const view = clear($('view'))
     if (state.layout === 'double') {
-      view.append(el('div', { class: 'hint' }, [
-        el('h3', { text: state.path || '已打开文件夹' }),
-        el('p', { text: `${state.entries.filter(e => e.isDir).length} 个目录，${state.entries.filter(e => !e.isDir).length} 个文件` }),
-        el('p', { text: state.dirTrunc ? `目录太大，只列出前 ${state.entries.length} 项（共 ${state.dirTotal} 项）。` : '在左侧列表里点一个文件，这里就会显示它的预览。' }),
+      const dirs = state.entries.filter(e => e.isDir).length
+      const files = state.entries.length - dirs
+      view.append(el('div', { class: 'hint preview-empty' }, [
+        el('div', { class: 'preview-empty-ico' }, [Icons.fileIcon(state.path || 'folder', true, 40)]),
+        el('h3', { text: tabLabelOf(state.path) || '已打开文件夹' }),
+        el('p', { class: 'preview-empty-path', text: state.path || '' }),
+        el('div', { class: 'preview-empty-stats' }, [
+          el('span', { class: 'stat-chip', text: `${dirs} 个目录` }),
+          el('span', { class: 'stat-chip', text: `${files} 个文件` }),
+        ]),
+        el('p', { class: 'note', text: state.dirTrunc ? `目录较大，仅展示前 ${state.entries.length} 项（共 ${state.dirTotal} 项）。` : '点击文件列表中的任意文件即可在此实时预览' }),
       ]))
       return
     }
@@ -470,10 +803,11 @@
 
   function head(title, badge, extra = []) {
     return el('div', { class: 'preview-head' }, [
+      el('span', { class: 'preview-head-ico' }, [Icons.fileIcon(title, false, 18)]),
       el('h2', { text: title }),
       badge ? el('span', { class: 'badge', text: badge }) : null,
       ...extra,
-    ])
+    ].filter(Boolean))
   }
 
   function fallback(title, badge, lines, path) {
@@ -522,6 +856,9 @@
     // 换目录就清空多选：框选的是「这一屏的若干项」，跨目录保留会让人误以为
     // 上一次选中的还在（而且路径已经不在列表里，后续批量操作会很难解释）。
     state.browseSel.clear()
+    state.filter = 'all'
+    clearFilterCache()
+    syncActiveTab(row.path)
     say(row.truncated ? `${row.entries.length} 项（共 ${row.total} 项，已截断）` : `${row.entries.length} 项`)
     // 打开目录也要写进「最近」——原来只有 openFile() 记，导致只浏览文件夹、
     // 从不打开文件的人点 ★ 永远是空的（这正是「常用文件夹不生效」的主因）。
@@ -553,12 +890,18 @@
     state.file = row
     // 双栏：左栏是文件夹浏览器，预览文件时不能把它的目录列表清掉。
     // 单栏没有左栏，保持原来「目录视图 → 文件视图」的整页切换。
-    if (state.layout === 'double' && state.entries.length &&
-        dirOf(state.path || '').toLowerCase() === dirOf(row.path).toLowerCase()) {
-      // 同一个目录里换文件：只高亮 + 换右栏，不动左栏
+    const inActiveRecFilter = RECURSIVE_FILTERS.has(state.filter) &&
+      state.filterPath === state.path &&
+      Array.isArray(state.filterEntries) &&
+      state.filterEntries.some(e => e.path.toLowerCase() === row.path.toLowerCase())
+    if (state.layout === 'double' && (inActiveRecFilter || (state.entries.length &&
+        dirOf(state.path || '').toLowerCase() === dirOf(row.path).toLowerCase()))) {
+      // 同一个目录或当前递归分类结果里换文件：只高亮 + 换右栏，不动左栏
     } else {
       state.path = dirOf(row.path)
       state.entries = []
+      clearFilterCache()
+      state.filter = 'all'
       // 双栏时左栏必须始终有内容，否则从「最近」跳到别处的文件后左栏会变空。
       if (state.layout === 'double') {
         const treeRow = await call('preview.tree', { path: state.path }).catch(() => null)
@@ -1096,6 +1439,9 @@
       line.className = 'row'
       line.dataset.path = entry.path
       line.setAttribute('role', 'option')
+      const ico = document.createElement('span')
+      ico.className = 'dirpick-ico'
+      ico.append(Icons.fileIcon(entry.name, true, 16))
       const name = document.createElement('span')
       name.className = 'nm'
       name.textContent = entry.name
@@ -1104,7 +1450,7 @@
       into.className = 'ghost tiny'
       into.textContent = '进入'
       into.onclick = event => { event.stopPropagation(); guard(loadDirPick(entry.path))() }
-      line.append(name, into)
+      line.append(ico, name, into)
       line.onclick = () => {
         dirPick.sel = entry.path
         for (const other of list.querySelectorAll('.row')) other.classList.toggle('sel', other === line)
@@ -1139,15 +1485,15 @@
   }
 
   // 有宿主 hold 就走原生对话框（体验好），没有就走自绘选择器（不失焦）
-  function canHold() { return typeof FishDock !== 'undefined' && typeof FishDock.hold === 'function' }
-  function setHold(on) { try { FishDock.hold?.(!!on) } catch { /* 宿主没注入 hold 时忽略 */ } }
+  function canHold() { const api = bridge(); return !!(api && typeof api.hold === 'function') }
+  function setHold(on) { try { bridge()?.hold?.(!!on) } catch { /* 宿主没注入 hold 时忽略 */ } }
   async function openNativeFolder() {
     if (nativeBusy) return
     nativeBusy = true
     // 只有这一刻才临时锁面板：原生对话框会抢走焦点，宿主 onBlur 会把设置面板收掉，
     // 用户选完文件夹回来页面就没了。所以先 hold(true)，选完在 finally 里放开。
     // 平时浏览、拖放都不锁，用户仍能照常点外面关闭面板。
-    FishDock.hold?.(true)
+    setHold(true)
     // 弹系统对话框之前先把当前页面尺寸报给宿主锁定一次，避免对话框关掉后
     // 宿主按旧高度重排、把刚打开的文件夹列表挤变形。这里只锁尺寸，
     // 不动「固定文件夹」那一侧的显示优先级。
@@ -1186,38 +1532,89 @@
 
   // ---------------------------------------------------------------- 分栏宽度
 
-  // 拖动分隔条改左栏宽度。拖动过程只改 CSS 变量（不打 IPC，避免每帧一次调用），
-  // 松手才把最终值报给后端存进 prefs.json。
+  function applySplitWidth() {
+    const w = clampSplitW(state.splitSideW)
+    document.documentElement.style.setProperty('--side-w', `${w}px`)
+    const split = $('split')
+    if (split && state.splitMode === 'horizontal') split.setAttribute('aria-valuenow', String(w))
+  }
+
+  function applySplitMode() {
+    const ws = $('workspace')
+    const split = $('split')
+    const btn = $('btn-toggle-split')
+    const horiz = state.splitMode === 'horizontal'
+    if (ws) ws.dataset.split = state.splitMode
+    if (split) {
+      split.setAttribute('aria-orientation', horiz ? 'vertical' : 'horizontal')
+      split.setAttribute('aria-valuemin', horiz ? String(SPLIT_W_MIN) : String(SIDE_MIN))
+      split.setAttribute('aria-valuemax', horiz ? String(SPLIT_W_MAX) : String(SIDE_MAX))
+      split.setAttribute('aria-valuenow', horiz ? String(clampSplitW(state.splitSideW)) : String(Math.round(state.sideW) || SIDE_DEFAULT))
+    }
+    if (btn) {
+      btn.classList.toggle('active', horiz)
+      const slot = btn.querySelector('.ico-slot')
+      const lbl = btn.querySelector('.lbl')
+      if (slot) slot.replaceChildren(Icons.uiIcon(horiz ? 'splitH' : 'splitV', 14))
+      if (lbl) lbl.textContent = horiz ? '左右分栏' : '上下分栏'
+      btn.title = horiz ? '当前为左右分栏（全高预览），点击切回上下分栏' : '当前为上下分栏，点击切为左右分栏（全高预览）'
+    }
+    applySideHeight()
+    applySplitWidth()
+  }
+
+  function applyStashCollapsed() {
+    const body = $('fm-body')
+    const rail = $('stash-rail')
+    const inner = $('stash-inner')
+    const btn = $('btn-toggle-stash')
+    const collapsedOn = !!state.stashCollapsed
+    if (body) body.dataset.stashCollapsed = collapsedOn ? 'true' : 'false'
+    if (rail) rail.hidden = !collapsedOn
+    if (inner) inner.hidden = collapsedOn
+    if (btn) {
+      btn.classList.toggle('active', !collapsedOn)
+      const slot = btn.querySelector('.ico-slot')
+      const lbl = btn.querySelector('.lbl')
+      if (slot) slot.replaceChildren(Icons.uiIcon(collapsedOn ? 'sidebarExpand' : 'sidebarCollapse', 14))
+      if (lbl) lbl.textContent = collapsedOn ? '展开暂存' : '暂存栏'
+    }
+  }
+
+  // 拖动分隔条调整文件区与预览区尺寸：vertical 改 --side-h，horizontal 改 --side-w。
   function wireSplitter() {
     const split = $('split')
     if (!split) return
-    const workspace = document.querySelector('.workspace')
     let dragging = false
     let pointerId = null
     let frame = 0
-    // 用「起点 + 位移」算高度，不去反推分隔条相对容器的偏移：
-    // .workspace 有 gap，分隔条并不紧贴上栏下边缘，按坐标换算会固定差几像素。
-    let startY = 0
-    let startH = SIDE_DEFAULT
+    let startPos = 0
+    let startSize = SIDE_DEFAULT
 
+    const isHoriz = () => state.splitMode === 'horizontal'
     const paint = () => {
       frame = 0
-      applySideHeight()
+      if (isHoriz()) applySplitWidth()
+      else applySideHeight()
     }
     const schedule = () => { if (!frame) frame = requestAnimationFrame(paint) }
 
     const save = () => {
-      const height = Math.round(state.sideW) || SIDE_DEFAULT
-      call('preview.sideWidth', { width: height }).catch(() => null)
+      if (isHoriz()) {
+        try { localStorage.setItem('fm.splitSideW', String(clampSplitW(state.splitSideW))) } catch { /* 忽略 */ }
+      } else {
+        const height = Math.round(state.sideW) || SIDE_DEFAULT
+        call('preview.sideWidth', { width: height }).catch(() => null)
+      }
     }
 
     split.addEventListener('pointerdown', event => {
       if (event.button !== 0) return
       dragging = true
       pointerId = event.pointerId
-      startY = event.clientY
-      startH = state.sideW
-      document.body.dataset.resizing = 'true'
+      startPos = isHoriz() ? event.clientX : event.clientY
+      startSize = isHoriz() ? clampSplitW(state.splitSideW) : state.sideW
+      document.body.dataset.resizing = isHoriz() ? 'col' : 'row'
       split.dataset.dragging = 'true'
       try { split.setPointerCapture(pointerId) } catch { /* 指针已释放时忽略 */ }
       event.preventDefault()
@@ -1225,9 +1622,15 @@
 
     split.addEventListener('pointermove', event => {
       if (!dragging) return
-      const next = Math.min(SIDE_MAX, Math.max(SIDE_MIN, Math.round(startH + (event.clientY - startY))))
-      if (next === state.sideW) return
-      state.sideW = next
+      if (isHoriz()) {
+        const next = clampSplitW(startSize + (event.clientX - startPos))
+        if (next === state.splitSideW) return
+        state.splitSideW = next
+      } else {
+        const next = Math.min(SIDE_MAX, Math.max(SIDE_MIN, Math.round(startSize + (event.clientY - startPos))))
+        if (next === state.sideW) return
+        state.sideW = next
+      }
       schedule()
     })
 
@@ -1239,32 +1642,41 @@
       if (pointerId !== null) { try { split.releasePointerCapture(pointerId) } catch { /* 已释放 */ } }
       pointerId = null
       if (frame) { cancelAnimationFrame(frame); frame = 0 }
-      applySideHeight()
-      // pointercancel 是拖到一半被打断（比如切窗口），也照样存下当前高度。
+      paint()
       save()
     }
     split.addEventListener('pointerup', stop)
     split.addEventListener('pointercancel', stop)
     split.addEventListener('lostpointercapture', stop)
 
-    // 双击恢复默认高度。
+    // 双击恢复当前方向默认值。
     split.addEventListener('dblclick', () => {
-      state.sideW = SIDE_DEFAULT
-      applySideHeight()
+      if (isHoriz()) { state.splitSideW = SPLIT_W_DEFAULT; applySplitWidth() }
+      else { state.sideW = SIDE_DEFAULT; applySideHeight() }
       save()
     })
 
-    // 键盘：聚焦分隔条后上下方向键微调（每次 16px），Home 恢复默认。
+    // 键盘微调，Home 恢复默认。
     split.addEventListener('keydown', event => {
       const step = event.shiftKey ? 48 : 16
       let next = null
-      if (event.key === 'ArrowUp') next = state.sideW - step
-      else if (event.key === 'ArrowDown') next = state.sideW + step
-      else if (event.key === 'Home') next = SIDE_DEFAULT
-      if (next === null) return
-      event.preventDefault()
-      state.sideW = Math.min(SIDE_MAX, Math.max(SIDE_MIN, next))
-      applySideHeight()
+      if (isHoriz()) {
+        if (event.key === 'ArrowLeft') next = state.splitSideW - step
+        else if (event.key === 'ArrowRight') next = state.splitSideW + step
+        else if (event.key === 'Home') next = SPLIT_W_DEFAULT
+        if (next === null) return
+        event.preventDefault()
+        state.splitSideW = clampSplitW(next)
+        applySplitWidth()
+      } else {
+        if (event.key === 'ArrowUp') next = state.sideW - step
+        else if (event.key === 'ArrowDown') next = state.sideW + step
+        else if (event.key === 'Home') next = SIDE_DEFAULT
+        if (next === null) return
+        event.preventDefault()
+        state.sideW = Math.min(SIDE_MAX, Math.max(SIDE_MIN, next))
+        applySideHeight()
+      }
       save()
     })
   }
@@ -1273,10 +1685,64 @@
   // ---------------------------------------------------------------- 事件绑定
 
   $('refresh').onclick = guard(() => state.file ? openFile(state.file.path) : (state.path ? openDir(state.path) : boot()))
-  $('browse-refresh').onclick = guard(() => state.path ? openDir(state.path) : null)
+  $('browse-refresh').onclick = guard(async () => {
+    if (!state.path) return
+    const keepFilter = state.filter
+    await openDir(state.path)
+    if (keepFilter && keepFilter !== 'all') {
+      state.filter = keepFilter
+      if (RECURSIVE_FILTERS.has(keepFilter)) void runCategoryFilter(keepFilter)
+      else drawBrowse()
+    }
+  })
   $('browse-up').onclick = () => goUp()
-  // 隐藏项开关 + 表头排序（点同一列切换升降序）
-  $('browse-hidden').onclick = () => { state.showHidden = !state.showHidden; drawBrowse() }
+  // 隐藏项开关 + 表头排序 + 视图切换 + 类型筛选 + 标签页 + 顶栏开关
+  $('browse-hidden').onclick = () => {
+    state.showHidden = !state.showHidden
+    if (RECURSIVE_FILTERS.has(state.filter)) void runCategoryFilter(state.filter)
+    else drawBrowse()
+  }
+  if ($('btn-view-list')) $('btn-view-list').onclick = () => {
+    if (state.viewMode === 'list') return
+    state.viewMode = 'list'
+    try { localStorage.setItem('fm.viewMode', 'list') } catch {}
+    drawBrowse()
+  }
+  if ($('btn-view-grid')) $('btn-view-grid').onclick = () => {
+    if (state.viewMode === 'grid') return
+    state.viewMode = 'grid'
+    try { localStorage.setItem('fm.viewMode', 'grid') } catch {}
+    drawBrowse()
+  }
+  if ($('browse-filters')) {
+    for (const btn of $('browse-filters').querySelectorAll('.filter-pill[data-filter]')) {
+      btn.onclick = () => {
+        const next = btn.dataset.filter || 'all'
+        if (state.filter === next) return
+        state.filter = next
+        if (RECURSIVE_FILTERS.has(next)) {
+          void runCategoryFilter(next)
+        } else {
+          clearFilterCache()
+          drawBrowse()
+        }
+      }
+    }
+  }
+  if ($('btn-new-tab')) $('btn-new-tab').onclick = () => createTab()
+  const toggleStash = () => {
+    state.stashCollapsed = !state.stashCollapsed
+    try { localStorage.setItem('fm.stashCollapsed', state.stashCollapsed ? '1' : '0') } catch {}
+    applyStashCollapsed()
+  }
+  if ($('btn-toggle-stash')) $('btn-toggle-stash').onclick = toggleStash
+  if ($('btn-collapse-stash')) $('btn-collapse-stash').onclick = () => { if (!state.stashCollapsed) toggleStash() }
+  if ($('btn-expand-stash')) $('btn-expand-stash').onclick = () => { if (state.stashCollapsed) toggleStash() }
+  if ($('btn-toggle-split')) $('btn-toggle-split').onclick = () => {
+    state.splitMode = state.splitMode === 'horizontal' ? 'vertical' : 'horizontal'
+    try { localStorage.setItem('fm.splitMode', state.splitMode) } catch {}
+    applySplitMode()
+  }
   for (const btn of $('browse-head').querySelectorAll('button[data-sort]')) {
     btn.onclick = () => {
       const k = btn.dataset.sort
@@ -1306,10 +1772,11 @@
     }
   })
   $('fav-pin-btn').onclick = guard(togglePin)
-  // 点击浮层外关闭
+  // 点击浮层外关闭（使用 contains 防止点到按钮内部 SVG 时误判）
   document.addEventListener('click', event => {
     const pop = $('fav-pop')
-    if (pop && !pop.hidden && !pop.contains(event.target) && event.target !== $('fav-open')) {
+    const btn = $('fav-open')
+    if (pop && !pop.hidden && !pop.contains(event.target) && !(btn && btn.contains(event.target))) {
       pop.hidden = true
     }
   })
@@ -1359,9 +1826,10 @@
           await openPath(item.path)
         }),
       }, [
+        el('span', { class: 'si' }, [Icons.fileIcon(item.name, !!item.isDir, 15)]),
         el('span', { class: 'nm', text: item.name }),
         el('span', { class: 'dt', text: twoUp(item.dir) }),
-        el('span', { class: 'sz', text: bytes(item.size) }),
+        el('span', { class: 'sz', text: item.isDir ? '文件夹' : bytes(item.size) }),
       ]))
     }
     view.append(list)
@@ -1486,7 +1954,12 @@
   const reportHeight = () => {
     // 固定双栏：宿主 onLayout 只有 layout==='double' 才会把扩展页放宽（EXT_WIDE_W=1280）。
     const layout = 'double'
-    try { parent.postMessage({ type: 'fish:layout', height: document.documentElement.scrollHeight, layout }, '*') } catch { /* 宿主不可用时忽略 */ }
+    const api = bridge()
+    if (api && typeof api.setLayout === 'function') {
+      try { api.setLayout(layout) } catch { /* 宿主不可用时忽略 */ }
+      return
+    }
+    try { parent.postMessage({ type: 'atoll:layout', height: document.documentElement.scrollHeight, layout }, '*') } catch { /* 宿主不可用时忽略 */ }
   }
 
   // ---------------------------------------------------------------- 数据
@@ -1519,6 +1992,11 @@
     drawList()
     drawMoveSelect()
     updateToolbar()
+    const total = state.items.length
+    const badge = $('stash-count-badge')
+    if (badge) badge.textContent = String(total)
+    const railCnt = $('stash-rail-count')
+    if (railCnt) railCnt.textContent = total > 99 ? '99+' : String(total)
     // 右侧文件列表也要跟着暂存项变化重绘：这样「已暂存」高亮/badge 才能即时反映
     try { drawBrowse() } catch { /* browse 尚未初始化时忽略 */ }
     const foot = $('foot')
@@ -1632,23 +2110,61 @@
     }
   }
 
-  // 构造单个暂存条目行
+  // 构造单个暂存条目微卡片
   const buildRow = (item, idx, flat, last) => {
+    const isDir = item.kind === 'dir' || item.kind === 'folder'
+    const cat = Icons.fileCategory(item.name, isDir)
     const row = el('div', {
-      class: 'row' + (state.selected.has(item.id) ? ' selected' : '') + (item.missing ? ' missing' : ''),
+      class: 'row stash-card' + (state.selected.has(item.id) ? ' selected' : '') + (item.missing ? ' missing' : ''),
       role: 'option', 'aria-selected': String(state.selected.has(item.id)), draggable: 'true',
       dataset: { id: item.id }, title: item.path,
     })
-    row.append(el('span', { class: 'ico', text: iconOf(item) }))
-    row.append(el('span', { class: 'nm', text: item.name + (item.kind === 'dir' || item.kind === 'folder' ? '/' : '') }))
-    if (item.missing) row.append(el('span', { class: 'miss', text: '文件缺失' }))
-    row.append(el('span', { class: 'note', text: bytes(item.size) }))
-    row.append(el('span', {
-      class: 'stash-preview-btn', role: 'button', tabindex: '0',
-      title: '在右侧预览区打开', 'aria-label': '预览',
-      onclick: ev => { ev.stopPropagation(); guard(() => previewStashItem(item))() },
-      onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); guard(() => previewStashItem(item))() } },
-    }, '预览'))
+    const icoWrap = el('span', { class: `ico ico-badge cat-${cat}` }, [Icons.fileIcon(item.name, isDir, 16)])
+    const info = el('div', { class: 'stash-card-info' }, [
+      el('span', { class: 'nm', text: item.name + (isDir ? '/' : '') }),
+      el('span', { class: 'stash-card-sub' }, [
+        item.missing
+          ? el('span', { class: 'miss', text: '文件缺失' })
+          : el('span', { class: 'note', text: isDir ? '文件夹' : (bytes(item.size) || extOf(item.name).toUpperCase() || '文件') }),
+      ]),
+    ])
+    const actions = el('div', { class: 'stash-card-actions' }, [
+      el('span', {
+        class: 'stash-act-btn stash-preview-btn', role: 'button', tabindex: '0',
+        title: '在右侧预览区打开', 'aria-label': '预览',
+        onclick: ev => { ev.stopPropagation(); guard(() => previewStashItem(item))() },
+        onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); guard(() => previewStashItem(item))() } },
+      }, [Icons.uiIcon('eye', 13)]),
+      el('span', {
+        class: 'stash-act-btn', role: 'button', tabindex: '0',
+        title: '复制完整路径', 'aria-label': '复制路径',
+        onclick: ev => {
+          ev.stopPropagation()
+          guard(async () => { await call('stash.copy', { mode: 'path', ids: [item.id] }); toast('已复制路径') })()
+        },
+        onkeydown: ev => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault(); ev.stopPropagation()
+            guard(async () => { await call('stash.copy', { mode: 'path', ids: [item.id] }); toast('已复制路径') })()
+          }
+        },
+      }, [Icons.uiIcon('copy', 13)]),
+      el('span', {
+        class: 'stash-act-btn danger', role: 'button', tabindex: '0',
+        title: '从暂存移除', 'aria-label': '移除',
+        onclick: ev => {
+          ev.stopPropagation()
+          guard(async () => { await call('stash.remove', { ids: [item.id] }); state.selected.delete(item.id); await refresh() })()
+        },
+        onkeydown: ev => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault(); ev.stopPropagation()
+            guard(async () => { await call('stash.remove', { ids: [item.id] }); state.selected.delete(item.id); await refresh() })()
+          }
+        },
+      }, [Icons.uiIcon('close', 13)]),
+    ])
+    row.append(icoWrap, info, actions)
 
     row.onclick = event => {
       if (event.shiftKey && last.idx >= 0) {
@@ -1722,7 +2238,7 @@
 
   window.addEventListener('message', event => {
     const data = event.data
-    if (!data || data.type !== 'fish:drag') return
+    if (!data || (data.type !== 'atoll:drag' && data.type !== 'fish:drag')) return
     const stash = $('stash')
     if (data.phase === 'enter' || data.phase === 'over') {
       stash.classList.add('drag-over')
@@ -2163,17 +2679,869 @@
     })
   }
 
+  // ================================================================ 外观设置（对标官方插件 atoll.clash / atoll.magpie）
+  // 统一词汇与坐标：背景图片（自动压缩至 ≤ 1.5 MiB）+ 底图遮挡 + 分区域液态玻璃（跟随/关闭/轻透/均衡/全透微模糊/自定义）+ 字体颜色（跟随/自定义/深色单独设置）。
+  const GLASS_PRESETS = { follow: '跟随', off: '关闭', light: '轻透', balanced: '均衡', clear: '全透微模糊', custom: '自定义' }
+  const GLASS_REGIONS = [
+    ['main', '主面与卡片', '暂存栏、预览工作区与内容卡片'],
+    ['overlay', '浮层与弹窗', '常用文件夹浮层与目录选择器（高磨砂隔离）'],
+    ['control', '控件与胶囊', '按钮、输入框、标签页与下拉'],
+  ]
+  const WALL_MAX_DATA = 1536 * 1024
+  const WALL_FITS = { cover: '铺满裁切', contain: '完整显示' }
+  const DEFAULT_WALL = { fit: 'cover', scale: 100, x: 0, y: 0 }
+  const clampLookNum = (v, lo, hi, fb) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : fb }
+  const wallOf = raw => {
+    const w = raw && typeof raw === 'object' ? raw : {}
+    return {
+      fit: w.fit === 'contain' ? 'contain' : 'cover',
+      scale: clampLookNum(w.scale, 50, 300, 100),
+      x: clampLookNum(w.x, -100, 100, 0),
+      y: clampLookNum(w.y, -100, 100, 0),
+    }
+  }
+  const fmtSignedPct = n => (n > 0 ? `+${n}%` : `${n}%`)
+  let look = null, lookErr = '', lookSeq = 0, lookZonesOpen = false, lookOpen = false, lookWallMock = true
+  let wallNatural = { w: 0, h: 0 }, wallWheelTimer = null
+  let dockTheme = null
+  try { dockTheme = bridge()?.theme?.current?.() ?? null } catch { dockTheme = null }
+
+  function viewportAspect() {
+    const vw = Math.max(320, document.documentElement?.clientWidth || 1280)
+    const vh = Math.max(320, document.documentElement?.clientHeight || 900)
+    return { vw, vh, ratio: vw / vh }
+  }
+
+  function syncWallFit() {
+    const w = wallOf(look?.wall)
+    const { vw, vh, ratio: boxRatio } = viewportAspect()
+    const nw = wallNatural.w, nh = wallNatural.h
+    let fitClass = 'fit-w'
+    if (nw > 0 && nh > 0) {
+      const imgRatio = nw / nh
+      if (w.fit === 'contain') fitClass = imgRatio >= boxRatio ? 'fit-w' : 'fit-h'
+      else fitClass = imgRatio >= boxRatio ? 'fit-h' : 'fit-w'
+    }
+    const bgImg = $('fm-wall-img')
+    if (bgImg) {
+      bgImg.classList.toggle('fit-w', fitClass === 'fit-w')
+      bgImg.classList.toggle('fit-h', fitClass === 'fit-h')
+    }
+    const pane = $('look-pane')
+    if (pane) {
+      const stage = pane.querySelector('.wall-preview-stage')
+      if (stage) stage.style.aspectRatio = `${vw} / ${vh}`
+      const pImg = pane.querySelector('.wall-preview-img')
+      if (pImg) {
+        pImg.classList.toggle('fit-w', fitClass === 'fit-w')
+        pImg.classList.toggle('fit-h', fitClass === 'fit-h')
+      }
+    }
+  }
+
+  function applyWallTransform(rawWall) {
+    const w = wallOf(rawWall)
+    const style = document.documentElement?.style
+    if (style) {
+      style.setProperty('--g-wall-scale', (w.scale / 100).toFixed(3))
+      style.setProperty('--g-wall-x', `${w.x}%`)
+      style.setProperty('--g-wall-y', `${w.y}%`)
+    }
+    syncWallFit()
+  }
+
+  function syncWallControls(rawWall) {
+    const pane = $('look-pane')
+    if (!pane) return
+    const w = wallOf(rawWall)
+    const map = { 'wall-scale': [w.scale, `${w.scale}%`], 'wall-x': [w.x, fmtSignedPct(w.x)], 'wall-y': [w.y, fmtSignedPct(w.y)] }
+    for (const [k, [val, label]] of Object.entries(map)) {
+      const inp = pane.querySelector(`input[data-look-key="${k}"]`)
+      if (inp) {
+        inp.value = String(val)
+        const out = inp.parentElement?.querySelector('output')
+        if (out) out.textContent = label
+      }
+    }
+    const hud = pane.querySelector('.wall-preview-hud')
+    if (hud) hud.textContent = `${w.scale}% · X ${fmtSignedPct(w.x)} · Y ${fmtSignedPct(w.y)}`
+    const resetBtn = pane.querySelector('[data-wall-reset="1"]')
+    if (resetBtn) resetBtn.disabled = (w.fit === 'cover' && w.scale === 100 && w.x === 0 && w.y === 0)
+  }
+
+  const bgWallImgEl = $('fm-wall-img')
+  if (bgWallImgEl) {
+    bgWallImgEl.onload = () => {
+      if (bgWallImgEl.naturalWidth > 0 && bgWallImgEl.naturalHeight > 0) {
+        wallNatural = { w: bgWallImgEl.naturalWidth, h: bgWallImgEl.naturalHeight }
+        syncWallFit()
+      }
+    }
+  }
+
+  function resolvedDockGlass() {
+    const ds = document.documentElement?.dataset
+    const g = dockTheme?.appearance?.glass
+    const enabled = !!(g?.enabled || dockTheme?.dockMode === 'glass' || ds?.dockGlass === '1')
+    if (!enabled) return { enabled: false, main: { fill: 100, blur: 0 }, overlay: { fill: 100, blur: 0 }, control: { fill: 100, blur: 0 } }
+    return {
+      enabled: true,
+      main: { fill: clampLookNum(g?.cardOp ?? g?.surfaceOp, 0, 100, 32), blur: clampLookNum(g?.cardBlur ?? g?.surfaceBlur, 0, 40, 18) },
+      overlay: { fill: clampLookNum(g?.overlayOp, 0, 100, 84), blur: clampLookNum(g?.overlayBlur, 0, 40, 22) },
+      control: { fill: clampLookNum(g?.controlOp, 0, 100, 26), blur: clampLookNum(g?.controlBlur, 0, 40, 10) },
+    }
+  }
+
+  function activeFontPair(a) {
+    if (!a || a.fontFollow) return { text: '', dim: '' }
+    const isDark = document.documentElement?.dataset?.dockTheme !== 'light'
+    return (a.fontDarkOn && isDark) ? (a.fontDark || {}) : (a.font || {})
+  }
+
+  function applyLook() {
+    const a = look
+    if (!a) return
+    const docEl = document.documentElement, style = docEl?.style
+    const hasWall = !!a.wallpaper
+    const wall = wallOf(a.wall)
+    if (style) {
+      style.setProperty('--g-veil', `${a.veil}%`)
+      style.setProperty('--g-wall', hasWall ? `url("${a.wallpaper}")` : 'none')
+    }
+    document.body?.toggleAttribute?.('data-has-wall', hasWall)
+    const wallLayer = $('fm-wall-layer')
+    const wallImg = $('fm-wall-img')
+    if (wallLayer && wallImg) {
+      wallLayer.hidden = !hasWall
+      if (hasWall) {
+        if (wallImg.getAttribute('src') !== a.wallpaper) {
+          wallNatural = { w: 0, h: 0 }
+          wallImg.src = a.wallpaper
+        } else if (wallImg.naturalWidth > 0 && wallImg.naturalHeight > 0) {
+          wallNatural = { w: wallImg.naturalWidth, h: wallImg.naturalHeight }
+        }
+      } else {
+        wallNatural = { w: 0, h: 0 }
+        wallImg.removeAttribute('src')
+      }
+    }
+    applyWallTransform(wall)
+    const following = a.glass?.preset === 'follow'
+    const dockG = following ? resolvedDockGlass() : null
+    const effMain = following ? dockG.main : a.glass.main
+    const glassActive = following
+      ? dockG.enabled
+      : GLASS_REGIONS.some(([id]) => (a.glass[id]?.fill ?? 100) < 100 || (a.glass[id]?.blur ?? 0) > 0)
+    const isClear = glassActive && effMain.fill <= 15
+    const isDark = docEl?.dataset?.dockTheme !== 'light'
+    const fb = document.body?.style
+    if (fb) {
+      if (a.fontFollow) {
+        fb.removeProperty('--dock-text')
+        fb.removeProperty('--dock-muted')
+      } else {
+        const pair = activeFontPair(a)
+        const effText = pair.text || (isClear ? (isDark ? '#f8fafc' : '#0f172a') : '')
+        const effDim = pair.dim || (isClear ? (isDark ? '#cbd5e1' : '#475569') : '')
+        for (const [k, v] of [['--dock-text', effText], ['--dock-muted', effDim]]) {
+          if (v) fb.setProperty(k, v)
+          else fb.removeProperty(k)
+        }
+      }
+    }
+    if (docEl?.dataset) {
+      if (following && dockG.enabled && !a.wallpaper) docEl.dataset.followDockGlass = '1'
+      else delete docEl.dataset.followDockGlass
+      if (glassActive) docEl.dataset.fmGlass = '1'
+      else delete docEl.dataset.fmGlass
+      if (isClear && isDark) docEl.dataset.fmClear = '1'
+      else delete docEl.dataset.fmClear
+    }
+    if (style) {
+      for (const [id] of GLASS_REGIONS) {
+        const region = following ? dockG[id] : a.glass[id]
+        const blur = region.blur
+        style.setProperty(`--g-${id}-fill`, `${region.fill}%`)
+        style.setProperty(`--g-${id}-blur`, `${blur}px`)
+        style.setProperty(`--g-${id}-filter`, blur > 0 ? `blur(${blur}px) saturate(135%)` : 'none')
+      }
+      const mainFill = (following ? dockG.main : a.glass.main).fill
+      const ctrlFill = (following ? dockG.control : a.glass.control).fill
+      style.setProperty('--g-inner-fill', `${Math.round(mainFill * 0.35)}%`)
+      style.setProperty('--g-card-item-fill', `${Math.round(ctrlFill * 0.45)}%`)
+    }
+  }
+
+  function paintLookPresets() {
+    const pane = $('look-pane')
+    if (!pane || !look) return
+    for (const b of pane.querySelectorAll('[data-look-preset]')) {
+      const id = b.dataset.lookPreset
+      const on = look.glass.preset === id
+      b.setAttribute('aria-pressed', String(on))
+      if (id === 'custom') b.disabled = look.glass.preset !== 'custom'
+    }
+  }
+
+  async function loadLook() {
+    const seq = ++lookSeq
+    try {
+      const row = await call('appearance.get')
+      if (seq !== lookSeq) return
+      look = row.appearance
+      lookErr = ''
+      applyLook()
+      if (lookOpen) drawLookPane()
+    } catch (e) {
+      if (seq !== lookSeq) return
+      lookErr = text(e)
+      if (lookOpen) drawLookPane()
+    }
+  }
+
+  async function commitLook(change) {
+    if (!look) return false
+    const seq = ++lookSeq
+    try {
+      const row = await call('appearance.save', change)
+      if (seq !== lookSeq) return false
+      look = row.appearance
+      lookErr = ''
+      applyLook()
+      paintLookPresets()
+      return true
+    } catch (e) {
+      if (seq === lookSeq) { lookErr = text(e); if (lookOpen) drawLookPane() }
+      return false
+    }
+  }
+
+  async function setWallpaper(body) {
+    const seq = ++lookSeq
+    try {
+      const row = await call('appearance.wallpaper', body)
+      if (seq !== lookSeq) return false
+      look = row.appearance
+      lookErr = ''
+      applyLook()
+      if (lookOpen) drawLookPane()
+      say(body.remove ? '背景图片已移除' : '背景图片已更新')
+      return true
+    } catch (e) {
+      lookErr = text(e)
+      if (lookOpen) drawLookPane()
+      return false
+    }
+  }
+
+  function loadImageFile(file) {
+    if (typeof createImageBitmap === 'function') return createImageBitmap(file)
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onerror = () => reject(new Error('图片读取失败'))
+      reader.onload = () => {
+        const img = new Image()
+        img.onload = () => resolve(img)
+        img.onerror = () => reject(new Error('图片解码失败'))
+        img.src = String(reader.result || '')
+      }
+      reader.readAsDataURL(file)
+    })
+  }
+
+  async function shrinkWallpaper(file) {
+    const img = await loadImageFile(file)
+    try {
+      const w0 = img.width || img.naturalWidth, h0 = img.height || img.naturalHeight
+      if (!w0 || !h0) throw new Error('图片尺寸无效')
+      let scale = Math.min(1, 3840 / Math.max(w0, h0))
+      for (let round = 0; round < 8; round++) {
+        const w = Math.max(320, Math.round(w0 * scale)), h = Math.max(320, Math.round(h0 * scale))
+        const canvas = document.createElement('canvas')
+        canvas.width = w; canvas.height = h
+        const g = canvas.getContext('2d')
+        if (!g) return ''
+        g.drawImage(img, 0, 0, w, h)
+        for (const q of [0.92, 0.86, 0.8, 0.72, 0.64, 0.56]) {
+          const url = canvas.toDataURL('image/jpeg', q)
+          if (url.length <= WALL_MAX_DATA) return url
+        }
+        scale *= 0.75
+      }
+      return ''
+    } finally { img.close?.() }
+  }
+
+  function readWallpaperFile(file) {
+    if (!file) return false
+    const okType = /^image\//.test(file.type || '') || (!file.type && /\.(png|jpe?g|gif|webp)$/i.test(file.name || ''))
+    if (!okType) {
+      lookErr = '请选择 PNG、JPEG、GIF 或 WebP 格式的图片'
+      drawLookPane()
+      return false
+    }
+    void (async () => {
+      let data
+      try { data = await shrinkWallpaper(file) } catch {
+        lookErr = '背景图片解码失败：请确认文件未损坏，并选择 PNG、JPEG、GIF 或 WebP 图片'
+        drawLookPane()
+        return
+      }
+      if (!data) {
+        lookErr = '背景图片压缩后仍超过 1.5 MiB 传输上限，请换一张更轻的图片'
+        drawLookPane()
+        return
+      }
+      await setWallpaper({ data })
+    })()
+    return true
+  }
+
+  function buildLookRange(key, region, value, min, max, unit, label, opts = {}) {
+    const fmt = v => (opts.signed ? fmtSignedPct(v) : (unit === '%' ? `${v}%` : `${v}px`))
+    const out = el('output', { class: 'look-out', text: fmt(value) })
+    const input = el('input', {
+      class: 'look-range', type: 'range', min: String(min), max: String(max), step: '1', value: String(value),
+      'aria-label': label,
+      disabled: !!opts.disabled,
+      dataset: region ? { lookKey: key, region } : { lookKey: key },
+    })
+    input.oninput = () => {
+      const v = Number(input.value), style = document.documentElement?.style
+      if (key === 'veil') {
+        if (look) look.veil = v
+        style?.setProperty('--g-veil', `${v}%`)
+      } else if (key.startsWith('wall-')) {
+        if (look) {
+          look.wall = wallOf(look.wall)
+          if (key === 'wall-scale') look.wall.scale = v
+          else if (key === 'wall-x') look.wall.x = v
+          else if (key === 'wall-y') look.wall.y = v
+          applyWallTransform(look.wall)
+          const hud = $('look-pane')?.querySelector('.wall-preview-hud')
+          if (hud) hud.textContent = `${look.wall.scale}% · X ${fmtSignedPct(look.wall.x)} · Y ${fmtSignedPct(look.wall.y)}`
+          const resetBtn = $('look-pane')?.querySelector('[data-wall-reset="1"]')
+          if (resetBtn) resetBtn.disabled = (look.wall.fit === 'cover' && look.wall.scale === 100 && look.wall.x === 0 && look.wall.y === 0)
+        }
+      } else if (key.endsWith('-fill')) {
+        style?.setProperty(`--g-${region}-fill`, `${v}%`)
+        if (region === 'main') style?.setProperty('--g-inner-fill', `${Math.round(v * 0.35)}%`)
+        if (region === 'control') style?.setProperty('--g-card-item-fill', `${Math.round(v * 0.45)}%`)
+        if (v < 100) document.documentElement.dataset.fmGlass = '1'
+      } else {
+        style?.setProperty(`--g-${region}-blur`, `${v}px`)
+        style?.setProperty(`--g-${region}-filter`, v > 0 ? `blur(${v}px) saturate(135%)` : 'none')
+        if (v > 0) document.documentElement.dataset.fmGlass = '1'
+      }
+      out.textContent = fmt(v)
+    }
+    input.onchange = () => {
+      if (key === 'veil') {
+        void commitLook({ veil: Number(input.value) })
+        return
+      }
+      if (key.startsWith('wall-')) {
+        const w = wallOf(look?.wall)
+        if (key === 'wall-scale') w.scale = Number(input.value)
+        else if (key === 'wall-x') w.x = Number(input.value)
+        else if (key === 'wall-y') w.y = Number(input.value)
+        void commitLook({ wall: w })
+        return
+      }
+      const pane = $('look-pane')
+      const change = { glass: {} }
+      for (const sl of pane.querySelectorAll('input[data-look-key][data-region]')) {
+        const k = sl.dataset.lookKey, v = Number(sl.value)
+        const id = sl.dataset.region
+        change.glass[id] = change.glass[id] || { ...(look?.glass?.[id] || { fill: 100, blur: 0 }) }
+        change.glass[id][k.endsWith('-fill') ? 'fill' : 'blur'] = v
+      }
+      const wasFollow = look?.glass?.preset === 'follow'
+      void commitLook(change).then(ok => { if (ok && wasFollow) drawLookPane() })
+    }
+    return el('label', { class: 'look-slider' + (opts.disabled ? ' is-disabled' : '') }, [
+      el('span', { text: label }),
+      input,
+      out,
+    ])
+  }
+
+  function buildWallPreview(a, wallInput) {
+    const { vw, vh } = viewportAspect()
+    const w = wallOf(a.wall)
+    const stage = el('div', {
+      class: 'wall-preview-stage' + (a.wallpaper ? ' has-wall' : ' is-empty'),
+      style: `aspect-ratio:${vw} / ${vh}`,
+      tabindex: '0',
+      role: a.wallpaper ? 'application' : 'button',
+      'aria-label': a.wallpaper ? '背景图片预览画布：拖动调整位置，滚轮缩放大小，双击复位' : '点击或拖入图片设置背景',
+    })
+
+    // 预览区直接支持拖入本地图片文件替换背景
+    stage.addEventListener('dragover', ev => {
+      if (ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes('Files')) {
+        ev.preventDefault()
+        stage.classList.add('is-file-drop')
+      }
+    })
+    stage.addEventListener('dragleave', () => stage.classList.remove('is-file-drop'))
+    stage.addEventListener('drop', ev => {
+      stage.classList.remove('is-file-drop')
+      const file = ev.dataTransfer?.files?.[0]
+      if (!file) return
+      ev.preventDefault()
+      ev.stopPropagation()
+      readWallpaperFile(file)
+    })
+
+    if (!a.wallpaper) {
+      stage.onclick = () => wallInput.click()
+      stage.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); wallInput.click() } }
+      stage.append(
+        el('div', { class: 'wall-preview-empty' }, [
+          el('span', { class: 'wall-preview-empty-ico' }, [Icons.uiIcon('image', 28)]),
+          el('strong', { text: '点击或拖入图片预览背景' }),
+          el('span', { class: 'muted small', text: '支持 PNG / JPEG / GIF / WebP，选图后可直接拖动位置与滚轮缩放' }),
+        ]),
+      )
+      return stage
+    }
+
+    const pImg = el('img', { class: 'wall-preview-img', src: a.wallpaper, alt: '背景图片实时预览', draggable: 'false' })
+    pImg.onload = () => {
+      if (pImg.naturalWidth > 0 && pImg.naturalHeight > 0) {
+        wallNatural = { w: pImg.naturalWidth, h: pImg.naturalHeight }
+        syncWallFit()
+      }
+    }
+    const veilEl = el('div', { class: 'wall-preview-veil', 'aria-hidden': 'true' })
+    const mockEl = el('div', {
+      class: 'wall-preview-mock' + (state.stashCollapsed ? ' is-collapsed' : '') + (state.splitMode === 'horizontal' ? ' is-horiz' : ''),
+      hidden: !lookWallMock,
+      'aria-hidden': 'true',
+    }, [
+      el('div', { class: 'mock-head' }),
+      el('div', { class: 'mock-body' }, [
+        el('div', { class: 'mock-stash' }),
+        el('div', { class: 'mock-main' }, [
+          el('div', { class: 'mock-browse' }),
+          el('div', { class: 'mock-stage' }),
+        ]),
+      ]),
+    ])
+    const guidesEl = el('div', { class: 'wall-preview-guides', 'aria-hidden': 'true' }, [
+      el('span', { class: 'guide-x' }),
+      el('span', { class: 'guide-y' }),
+    ])
+    const hudEl = el('span', {
+      class: 'wall-preview-hud',
+      text: `${w.scale}% · X ${fmtSignedPct(w.x)} · Y ${fmtSignedPct(w.y)}`,
+    })
+    stage.append(pImg, veilEl, mockEl, guidesEl, hudEl)
+
+    // 拖动调整位置：1:1 跟随预览框百分比位移，自动轻吸中线，松手持久化
+    let dragging = false, pointerId = null, startX = 0, startY = 0, origX = 0, origY = 0, moved = false
+    stage.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0) return
+      dragging = true
+      moved = false
+      pointerId = ev.pointerId
+      startX = ev.clientX
+      startY = ev.clientY
+      const cur = wallOf(look?.wall)
+      origX = cur.x
+      origY = cur.y
+      stage.dataset.dragging = '1'
+      try { stage.setPointerCapture(pointerId) } catch { /* 忽略 */ }
+      ev.preventDefault()
+    })
+    stage.addEventListener('pointermove', ev => {
+      if (!dragging || !look) return
+      const rect = stage.getBoundingClientRect()
+      if (!rect.width || !rect.height) return
+      const dxPct = ((ev.clientX - startX) / rect.width) * 100
+      const dyPct = ((ev.clientY - startY) / rect.height) * 100
+      let nx = Math.round(Math.min(100, Math.max(-100, origX + dxPct)))
+      let ny = Math.round(Math.min(100, Math.max(-100, origY + dyPct)))
+      const snapX = !ev.shiftKey && Math.abs(nx) <= 2
+      const snapY = !ev.shiftKey && Math.abs(ny) <= 2
+      if (snapX) nx = 0
+      if (snapY) ny = 0
+      stage.dataset.snapX = snapX ? '1' : '0'
+      stage.dataset.snapY = snapY ? '1' : '0'
+      const cur = wallOf(look.wall)
+      if (nx === cur.x && ny === cur.y) return
+      moved = true
+      look.wall = { ...cur, x: nx, y: ny }
+      applyWallTransform(look.wall)
+      syncWallControls(look.wall)
+    })
+    const stopDrag = () => {
+      if (!dragging) return
+      dragging = false
+      delete stage.dataset.dragging
+      delete stage.dataset.snapX
+      delete stage.dataset.snapY
+      if (pointerId !== null) { try { stage.releasePointerCapture(pointerId) } catch { /* 忽略 */ } }
+      pointerId = null
+      if (moved && look) void commitLook({ wall: wallOf(look.wall) })
+    }
+    stage.addEventListener('pointerup', stopDrag)
+    stage.addEventListener('pointercancel', stopDrag)
+    stage.addEventListener('lostpointercapture', stopDrag)
+
+    // 滚轮缩放大小（±5%，Shift 加速 ±10%），防抖持久化
+    stage.addEventListener('wheel', ev => {
+      if (!look) return
+      ev.preventDefault()
+      const step = ev.shiftKey ? 10 : 5
+      const delta = ev.deltaY < 0 ? step : -step
+      const cur = wallOf(look.wall)
+      const nextScale = clampLookNum(cur.scale + delta, 50, 300, cur.scale)
+      if (nextScale === cur.scale) return
+      look.wall = { ...cur, scale: nextScale }
+      applyWallTransform(look.wall)
+      syncWallControls(look.wall)
+      clearTimeout(wallWheelTimer)
+      wallWheelTimer = setTimeout(() => {
+        wallWheelTimer = null
+        if (look) void commitLook({ wall: wallOf(look.wall) })
+      }, 240)
+    }, { passive: false })
+
+    // 双击复位位置与大小
+    stage.addEventListener('dblclick', () => {
+      if (!look) return
+      const cur = wallOf(look.wall)
+      look.wall = { ...cur, scale: 100, x: 0, y: 0 }
+      applyWallTransform(look.wall)
+      syncWallControls(look.wall)
+      void commitLook({ wall: look.wall })
+    })
+
+    // 键盘方向键微调位置，+/- 缩放，0 复位
+    stage.addEventListener('keydown', ev => {
+      if (!look) return
+      const step = ev.shiftKey ? 10 : 2
+      const cur = wallOf(look.wall)
+      let next = null
+      if (ev.key === 'ArrowLeft') next = { ...cur, x: clampLookNum(cur.x - step, -100, 100, cur.x) }
+      else if (ev.key === 'ArrowRight') next = { ...cur, x: clampLookNum(cur.x + step, -100, 100, cur.x) }
+      else if (ev.key === 'ArrowUp') next = { ...cur, y: clampLookNum(cur.y - step, -100, 100, cur.y) }
+      else if (ev.key === 'ArrowDown') next = { ...cur, y: clampLookNum(cur.y + step, -100, 100, cur.y) }
+      else if (ev.key === '+' || ev.key === '=') next = { ...cur, scale: clampLookNum(cur.scale + 5, 50, 300, cur.scale) }
+      else if (ev.key === '-' || ev.key === '_') next = { ...cur, scale: clampLookNum(cur.scale - 5, 50, 300, cur.scale) }
+      else if (ev.key === '0' || ev.key === 'Home') next = { ...cur, scale: 100, x: 0, y: 0 }
+      if (!next) return
+      ev.preventDefault()
+      look.wall = next
+      applyWallTransform(next)
+      syncWallControls(next)
+      clearTimeout(wallWheelTimer)
+      wallWheelTimer = setTimeout(() => {
+        wallWheelTimer = null
+        if (look) void commitLook({ wall: wallOf(look.wall) })
+      }, 240)
+    })
+
+    return stage
+  }
+
+  function buildFontRow(group, key, label, value) {
+    const v = typeof value === 'string' && /^#[0-9a-f]{6}$/.test(value) ? value : ''
+    const hexEl = el('code', { class: 'fc-hex', text: v || '跟随主题' })
+    const picker = el('input', { type: 'color', class: 'fc-input', value: v || '#f5f5f7', 'aria-label': label })
+    picker.oninput = () => {
+      const isDark = document.documentElement?.dataset?.dockTheme !== 'light'
+      const activeGroup = look?.fontDarkOn && isDark ? 'fontDark' : 'font'
+      if (!look?.fontFollow && group === activeGroup) {
+        document.body?.style?.setProperty?.(key === 'text' ? '--dock-text' : '--dock-muted', picker.value)
+      }
+      hexEl.textContent = picker.value
+    }
+    picker.onchange = () => { void commitLook({ [group]: { [key]: picker.value } }).then(() => drawLookPane()) }
+    const right = [picker, hexEl]
+    if (v) {
+      right.push(el('button', {
+        type: 'button', class: 'ghost tiny fc-clear', text: '清除',
+        onclick: () => { void commitLook({ [group]: { [key]: '' } }).then(() => drawLookPane()) },
+      }))
+    }
+    return el('div', { class: 'fc-row' }, [
+      el('span', { class: 'fc-name', text: label }),
+      el('span', { class: 'fc-right' }, right),
+    ])
+  }
+
+  function drawLookPane() {
+    const pane = $('look-pane')
+    if (!pane) return
+    clear(pane)
+    const header = el('div', { class: 'look-header' }, [
+      el('div', { class: 'look-header-text' }, [
+        el('h2', { text: '外观' }),
+        el('p', { class: 'muted', text: '只影响文件管理面板自己的画面，调整后实时生效并自动保存。' }),
+      ]),
+      el('button', {
+        type: 'button', class: 'compact',
+        onclick: () => toggleLookPane(false),
+      }, [Icons.uiIcon('arrowLeft', 14), el('span', { text: '返回工作台' })]),
+    ])
+    pane.append(header)
+
+    if (lookErr) {
+      pane.append(el('div', { class: 'look-banner bad', role: 'alert' }, [
+        el('span', { text: lookErr }),
+        !look ? el('button', { type: 'button', class: 'compact', text: '重试读取', onclick: () => { void loadLook() } }) : null,
+      ].filter(Boolean)))
+    }
+    if (!look) {
+      if (!lookErr) pane.append(el('p', { class: 'muted', role: 'status', text: '正在读取外观设置…' }))
+      return
+    }
+
+    const a = look
+    const active = a.glass.preset
+
+    // 卡片 1：背景图片（左侧实时交互预览 + 右侧适配/缩放/位置/遮挡调节）
+    const wall = wallOf(a.wall)
+    const wallInput = el('input', { type: 'file', id: 'look-wall-file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true })
+    wallInput.onchange = () => { if (readWallpaperFile(wallInput.files?.[0])) wallInput.value = '' }
+    const hasWall = !!a.wallpaper
+    const isDefaultWallPos = wall.fit === 'cover' && wall.scale === 100 && wall.x === 0 && wall.y === 0
+    const wallActions = el('div', { class: 'look-wall-row' }, [
+      el('button', { type: 'button', class: 'compact primary', text: hasWall ? '更换图片' : '选择图片', onclick: () => wallInput.click() }),
+      hasWall ? el('button', {
+        type: 'button', class: 'compact', text: '重置大小与位置', disabled: isDefaultWallPos,
+        dataset: { wallReset: '1' },
+        onclick: () => {
+          look.wall = { ...DEFAULT_WALL }
+          applyWallTransform(look.wall)
+          void commitLook({ wall: { ...DEFAULT_WALL } }).then(() => drawLookPane())
+        },
+      }) : null,
+      hasWall ? el('button', {
+        type: 'button', class: 'compact' + (lookWallMock ? ' active' : ''),
+        'aria-pressed': String(lookWallMock),
+        title: '在预览框中叠加半透明工作台轮廓，方便对齐主体构图',
+        text: lookWallMock ? '隐藏界面参考' : '显示界面参考',
+        onclick: () => {
+          lookWallMock = !lookWallMock
+          drawLookPane()
+        },
+      }) : null,
+      hasWall ? el('button', { type: 'button', class: 'compact danger-ghost', text: '移除', onclick: () => { void setWallpaper({ remove: true }) } }) : null,
+      wallInput,
+    ].filter(Boolean))
+
+    const wallFitSeg = el('div', { class: 'segmented', role: 'group', 'aria-label': '背景适配方式' },
+      Object.entries(WALL_FITS).map(([id, label]) => el('button', {
+        type: 'button',
+        'aria-pressed': String(wall.fit === id),
+        disabled: !hasWall,
+        onclick: () => {
+          if (!hasWall || wall.fit === id) return
+          const next = { ...wallOf(look.wall), fit: id }
+          look.wall = next
+          applyWallTransform(next)
+          void commitLook({ wall: next }).then(() => drawLookPane())
+        },
+      }, label)))
+
+    const wallControls = el('div', { class: 'wall-controls' }, [
+      wallActions,
+      el('div', { class: 'fc-row' }, [el('span', { class: 'fc-name', text: '适配方式' }), wallFitSeg]),
+      buildLookRange('wall-scale', null, wall.scale, 50, 300, '%', '缩放大小', { disabled: !hasWall }),
+      buildLookRange('wall-x', null, wall.x, -100, 100, '%', '水平位置', { disabled: !hasWall, signed: true }),
+      buildLookRange('wall-y', null, wall.y, -100, 100, '%', '垂直位置', { disabled: !hasWall, signed: true }),
+      buildLookRange('veil', null, a.veil, 0, 95, '%', '底图遮挡'),
+      el('p', { class: 'muted small wall-tip', text: hasWall ? '提示：可直接在左侧预览画布中按住拖动调整位置、滚动鼠标滚轮缩放、双击复位；按住 Shift 拖动可关闭中线吸附。' : '铺在整张页面之后；配合液态玻璃，卡片空隙与半透明层能透出壁纸。大图会自动压缩后再保存。' }),
+    ])
+
+    const wallPreview = buildWallPreview(a, wallInput)
+    const wallCard = el('section', { class: 'look-card look-card-wide' }, [
+      el('h3', { text: '背景图片与构图预览' }),
+      el('div', { class: 'wall-editor' }, [
+        el('div', { class: 'wall-preview-wrap' }, [wallPreview]),
+        wallControls,
+      ]),
+    ])
+
+    // 卡片 2：液态玻璃
+    const presetSeg = el('div', { class: 'segmented look-presets', role: 'group', 'aria-label': '液态玻璃预设' },
+      Object.entries(GLASS_PRESETS).map(([id, label]) => el('button', {
+        type: 'button',
+        dataset: { lookPreset: id },
+        'aria-pressed': String(active === id),
+        disabled: id === 'custom' && active !== 'custom',
+        title: id === 'custom' && active !== 'custom' ? '拖动下面的滑块即成为自定义' : '',
+        onclick: () => {
+          if (id === 'custom') return
+          void commitLook({ glass: { preset: id } }).then(ok => { if (ok) drawLookPane() })
+        },
+      }, label)))
+    const showZones = active === 'custom' || lookZonesOpen
+    const effectiveGlass = active === 'follow' ? resolvedDockGlass() : a.glass
+    const zoneToggle = el('div', { class: 'look-region look-zone-toggle' }, [
+      el('div', { class: 'look-region-head' }, [
+        el('strong', { text: '微调各区' }),
+        el('span', { class: 'muted small', text: '日常直接点上方预设即可；按需展开三大分区' }),
+      ]),
+      el('button', {
+        type: 'button', class: 'compact', 'aria-expanded': String(showZones),
+        text: showZones ? '收起微调' : '微调各区',
+        onclick: () => { lookZonesOpen = !lookZonesOpen; drawLookPane() },
+      }),
+    ])
+    const regionNodes = showZones ? GLASS_REGIONS.map(([id, label, hint]) => {
+      const r = effectiveGlass[id] || a.glass[id]
+      return el('div', { class: 'look-region', dataset: { region: id } }, [
+        el('div', { class: 'look-region-head' }, [
+          el('strong', { text: label }),
+          el('span', { class: 'muted small', text: hint }),
+        ]),
+        buildLookRange(`${id}-fill`, id, r.fill, 0, 100, '%', '不透明度'),
+        buildLookRange(`${id}-blur`, id, r.blur, 0, 40, 'px', '模糊'),
+      ])
+    }) : []
+    const glassCard = el('section', { class: 'look-card' }, [
+      el('h3', { text: '液态玻璃' }),
+      el('p', { class: 'muted small', text: '支持一键「跟随」Atoll 宿主玻璃，或按区域单独微调；不透明度 100% 且模糊 0 就是纯实底。' }),
+      presetSeg,
+      active === 'follow' ? el('p', { class: 'fc-hint', text: '当前跟随 Atoll 宿主玻璃设置；展开微调拖动滑块将切换为自定义。' }) : null,
+      zoneToggle,
+      ...regionNodes,
+    ].filter(Boolean))
+
+    // 卡片 3：字体颜色
+    const fontModeSeg = el('div', { class: 'segmented', role: 'group', 'aria-label': '字体颜色模式' }, [
+      el('button', {
+        type: 'button', 'aria-pressed': String(!!a.fontFollow), text: '跟随',
+        onclick: () => { void commitLook({ fontFollow: true }).then(() => drawLookPane()) },
+      }),
+      el('button', {
+        type: 'button', 'aria-pressed': String(!a.fontFollow), text: '自定义',
+        onclick: () => { void commitLook({ fontFollow: false }).then(() => drawLookPane()) },
+      }),
+    ])
+    const fontNodes = [
+      el('div', { class: 'fc-row' }, [el('span', { class: 'fc-name', text: '颜色模式' }), fontModeSeg]),
+    ]
+    if (a.fontFollow) {
+      fontNodes.push(el('p', { class: 'fc-hint', text: '当前跟随 Atoll 宿主字体颜色设置。' }))
+    } else {
+      fontNodes.push(el('div', { class: 'fc-row' }, [
+        el('span', { class: 'fc-name', text: '深色单独设置' }),
+        el('div', { class: 'segmented', role: 'group', 'aria-label': '深色单独设置' }, [
+          el('button', {
+            type: 'button', 'aria-pressed': String(!a.fontDarkOn), text: '关闭',
+            onclick: () => { void commitLook({ fontDarkOn: false }).then(() => drawLookPane()) },
+          }),
+          el('button', {
+            type: 'button', 'aria-pressed': String(!!a.fontDarkOn), text: '开启',
+            onclick: () => { void commitLook({ fontDarkOn: true }).then(() => drawLookPane()) },
+          }),
+        ]),
+      ]))
+      fontNodes.push(buildFontRow('font', 'text', '正文', a.font?.text))
+      fontNodes.push(buildFontRow('font', 'dim', '次要文字', a.font?.dim))
+      if (a.fontDarkOn) {
+        fontNodes.push(el('p', { class: 'fc-split-head', text: '深色' }))
+        fontNodes.push(buildFontRow('fontDark', 'text', '正文', a.fontDark?.text))
+        fontNodes.push(buildFontRow('fontDark', 'dim', '次要文字', a.fontDark?.dim))
+      }
+    }
+    const fontCard = el('section', { class: 'look-card' }, [
+      el('h3', { text: '字体颜色' }),
+      el('p', { class: 'muted small', text: '支持「跟随」Atoll 主题，或自定义浅色/深色两套配色；只影响文件管理面板自己的文字。' }),
+      ...fontNodes,
+    ])
+
+    pane.append(el('div', { class: 'look-grid' }, [wallCard, glassCard, fontCard]))
+    syncWallFit()
+  }
+
+  function toggleLookPane(force) {
+    const next = typeof force === 'boolean' ? force : !lookOpen
+    lookOpen = next
+    const body = $('fm-body'), pane = $('look-pane'), btn = $('btn-toggle-look')
+    if (body) body.hidden = next
+    if (pane) pane.hidden = !next
+    if (btn) {
+      btn.classList.toggle('active', next)
+      btn.setAttribute('aria-pressed', String(next))
+    }
+    if (next) {
+      drawLookPane()
+      if (!look) void loadLook()
+    }
+  }
+
+  if ($('btn-toggle-look')) $('btn-toggle-look').onclick = () => toggleLookPane()
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && lookOpen && ($('dirpick')?.hidden !== false)) {
+      toggleLookPane(false)
+    }
+  })
+
+  // 监听宿主主题与玻璃参数变化（对齐官方 atoll.clash）
+  try {
+    const api = bridge()
+    if (api && api.theme && typeof api.theme.onChange === 'function') {
+      api.theme.onChange(t => {
+        dockTheme = t
+        applyLook()
+        if (lookOpen && (look?.glass?.preset === 'follow' || look?.fontFollow || look?.fontDarkOn)) drawLookPane()
+      })
+    }
+  } catch { /* 忽略 */ }
+  if (typeof MutationObserver === 'function' && document.documentElement) {
+    try {
+      new MutationObserver(() => { applyLook() }).observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-dock-theme', 'data-dock-glass', 'data-dock-mode'],
+      })
+    } catch { /* 忽略 */ }
+  }
+
   // ================================================================ 启动（两套都启动）
 
-  try { parent.postMessage({ type: 'fish:ready' }, '*') } catch { /* 宿主不可用时忽略 */ }
-  new ResizeObserver(reportHeight).observe(document.documentElement)
+  try {
+    const api = bridge()
+    if (api && typeof api.setLayout === 'function') {
+      api.setLayout('double')
+    }
+  } catch { /* 宿主不支持 layout hook 时保持静态样式 */ }
+  new ResizeObserver(() => { reportHeight(); syncWallFit() }).observe(document.documentElement)
   // 两套 boot 只读数据、不互斥；不能用 guard（它会因共享 state.busy 把第二个启动挡掉）。
   const bootSafe = fn => Promise.resolve().then(fn).catch(error => bad(error && error.message ? error.message : String(error)))
+  // 恢复方向 A 本地 UI 偏好（视图模式、分栏排布、左栏宽度、暂存折叠态）
+  try {
+    const vm = localStorage.getItem('fm.viewMode')
+    if (vm === 'grid' || vm === 'list') state.viewMode = vm
+    const sm = localStorage.getItem('fm.splitMode')
+    if (sm === 'horizontal' || sm === 'vertical') state.splitMode = sm
+    const sw = Number(localStorage.getItem('fm.splitSideW'))
+    if (Number.isFinite(sw) && sw > 0) state.splitSideW = clampSplitW(sw)
+    state.stashCollapsed = localStorage.getItem('fm.stashCollapsed') === '1'
+  } catch { /* 存储不可用时走默认值 */ }
+  hydrateUiIcons()
+  applyStashCollapsed()
+  applySplitMode()
+  // 启动首帧先按默认「跟随」应用宿主玻璃，避免 loadLook 返回前闪一下实底
+  look = {
+    schema: 1, wallpaper: '', wall: { ...DEFAULT_WALL }, veil: 40,
+    font: { text: '', dim: '' }, fontDark: { text: '', dim: '' },
+    fontDarkOn: false, fontFollow: true,
+    glass: { preset: 'follow', main: { fill: 100, blur: 0 }, overlay: { fill: 100, blur: 0 }, control: { fill: 100, blur: 0 } },
+  }
+  applyLook()
   wireFmSplit()
   wireSplitter()
   wireBrowseSelect()
   wireSearch()
   drawSide()
+  void loadLook()
   bootSafe(bootPreview)
   bootSafe(bootStash)
 })()

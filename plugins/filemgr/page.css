@@ -11,7 +11,7 @@ header nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
    2) main 的总高也钉死（见下方 body[data-layout=double] main），窄屏 header 换行时
       由 workspace 让位，总高恒定 —— 上报值稳定，宿主只量一次。 */
 body[data-layout=double] main{display:flex;flex-direction:column;height:900px}
-/* 三行：上栏（文件夹） | 分隔条 | 下栏（预览）。上栏高度由 --side-h 控制，拖动分隔条就是改这个变量。 */
+/* 三行（vertical 上下）或三列（horizontal 左右）：由 .workspace[data-split] 控制。 */
 body[data-layout=double] .workspace{
   flex:1 1 auto;
   min-height:0;
@@ -20,16 +20,24 @@ body[data-layout=double] .workspace{
   gap:5px;
   align-items:stretch;
 }
+body[data-layout=double] .workspace[data-split=horizontal]{
+  grid-template-rows:minmax(0,1fr);
+  grid-template-columns:min(var(--side-w,380px),56%) 8px minmax(0,1fr);
+}
 
-/* 分栏分隔条：整条 8px 都是拖动命中区，中间画 2px 横线。单栏时整条隐藏。 */
+/* 分栏分隔条：整条 8px 都是拖动命中区，中间画 2px 线条。自动适配 vertical/horizontal。 */
 #split{display:none;position:relative;cursor:row-resize;touch-action:none;align-self:stretch;border-radius:6px}
 body[data-layout=double] #split{display:block}
-#split::before{content:'';position:absolute;left:8px;right:8px;top:50%;height:2px;margin-top:-1px;border-radius:2px;background:var(--dock-line);transition:background .12s}
+#split::before{content:'';position:absolute;left:10px;right:10px;top:50%;height:2px;margin-top:-1px;border-radius:2px;background:var(--dock-line);transition:background .14s}
+body[data-layout=double] .workspace[data-split=horizontal] #split{cursor:col-resize}
+body[data-layout=double] .workspace[data-split=horizontal] #split::before{left:50%;right:auto;top:10px;bottom:10px;width:2px;height:auto;margin-top:0;margin-left:-1px}
 #split:hover::before,#split:focus-visible::before,#split[data-dragging=true]::before{background:var(--dock-accent)}
 #split:focus-visible{outline:none}
 #split[data-dragging=true]{background:var(--dock-control)}
 /* 拖动期间锁住文字选中，否则会拖出一片蓝色选区。 */
-body[data-resizing=true]{user-select:none;cursor:row-resize}
+body[data-resizing]{user-select:none}
+body[data-resizing=row]{cursor:row-resize}
+body[data-resizing=col],body[data-resizing=true]{cursor:col-resize}
 
 #side{margin:0;padding:12px;display:grid;gap:10px;grid-template-rows:minmax(0,1fr) auto;min-height:0;overflow:hidden;border:1px solid var(--dock-line);border-radius:18px;background:var(--dock-card)}
 /* 上下并列后 #side 只有上栏那点高度（默认 360px），「位置/最近」面板在里面会
@@ -76,8 +84,6 @@ body[data-layout=double] #view{height:100%;min-height:0}
 .filelist .row{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;width:100%;text-align:left;border:0;background:transparent;border-radius:9px;padding:5px 9px;font-weight:500;min-height:28px}
 .filelist .row:hover{background:var(--dock-control)}
 .filelist .row .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.filelist .row .nm::before{content:'';display:inline-block;width:14px;text-align:center;margin-right:6px;color:var(--dock-muted)}
-.filelist .row.dir .nm::before{content:'▸';color:var(--dock-accent)}
 .filelist .row .sz,.filelist .row .dt{color:var(--dock-muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .filelist .empty{color:var(--dock-muted);padding:10px 4px}
 
@@ -209,7 +215,8 @@ pre.body .ln{display:inline-block;width:3.2em;margin-right:10px;text-align:right
 .dirpick-card{width:min(560px,86vw);max-height:min(560px,84vh);display:grid;grid-template-rows:auto auto minmax(120px,1fr) auto auto;gap:10px;background:var(--dock-card);border:1px solid var(--dock-line);border-radius:14px;padding:14px;box-shadow:0 18px 48px #000a}
 .dirpick-head{display:flex;align-items:center;justify-content:space-between;font-weight:600;font-size:13px}
 .dirpick-list{overflow:auto;min-height:120px;border:1px solid var(--dock-line);border-radius:10px;padding:4px}
-.dirpick-list .row{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:7px;cursor:pointer}
+.dirpick-list .row{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:8px;cursor:pointer;transition:background .12s}
+.dirpick-list .row .dirpick-ico{display:inline-flex;align-items:center;justify-content:center;flex:none}
 .dirpick-list .row:hover{background:var(--dock-control)}
 .dirpick-list .row.sel{background:color-mix(in oklab,var(--dock-accent) 22%,transparent)}
 .dirpick-list .row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

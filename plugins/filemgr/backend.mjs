@@ -6,8 +6,9 @@ import http from 'node:http'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { createPlugin } from './sdk.mjs'
-import { roots, tree, meta, text, office, rawChunk, kindOf } from './preview.mjs'
+import { roots, tree, meta, text, office, rawChunk, kindOf, resolveSafe } from './preview.mjs'
 import * as stash from './stash.mjs'
+import { readAppearance, savePatch, saveWallpaper } from './appearance-store.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -15,7 +16,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 // 所以任何漏网异常都只记日志、不让进程退出。
 function logCrash(where, error) {
   try {
-    const dir = process.env.FISH_PLUGIN_DATA
+    const dir = process.env.ATOLL_PLUGIN_DATA || process.env.FISH_PLUGIN_DATA
     if (dir) fs.appendFileSync(path.join(dir, 'crash.log'), `${new Date().toISOString()} [${where}] ${(error && error.stack) || error}\n`)
   } catch { /* 写日志失败不影响主流程 */ }
 }
@@ -141,7 +142,7 @@ let pinned = []
 
 function ok(value) { return { ok: true, ...value } }
 function fail(error) { return { ok: false, error: String((error && error.message) || error || '未知错误') } }
-const FRAME_BUDGET = 900 * 1024 // 协议单帧上限 1024 KB，留出 JSON 包装余量
+const FRAME_BUDGET = 1900 * 1024 // Atoll 3.0 协议单帧上限 2 MiB，留出 JSON 包装余量（支持壁纸 data URL）
 function guard(fn) {
   return async params => {
     try {
@@ -354,6 +355,138 @@ async function searchViaEverything(query, maxResults) {
     }
   })
   return { query, results, total: j.totalResults || results.length, source: 'everything' }
+}
+
+// ---- 按分类递归筛选当前目录（图片 / 文档 / 代码 / 压缩包）----
+// 解决根目录/父目录（如 E:\、F:\）直接子项全是文件夹时，点「图片/文档/代码/压缩包」全空的问题：
+// 若 Everything 已运行则走毫秒级索引，否则自动回退并发广度扫描（含当前目录与子目录）。
+const FILTER_EXTS = {
+  image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif', 'ico', 'tif', 'tiff', 'heic', 'heif', 'jfif', 'psd', 'ai', 'eps', 'tga', 'dds', 'raw', 'dng', 'cr2', 'nef', 'exr'],
+  doc: ['md', 'markdown', 'mdown', 'mkd', 'mdx', 'doc', 'docx', 'docm', 'rtf', 'odt', 'wps', 'xls', 'xlsx', 'xlsm', 'xlsb', 'csv', 'tsv', 'ods', 'et', 'ppt', 'pptx', 'pptm', 'odp', 'key', 'dps', 'pdf', 'epub', 'mobi', 'azw3', 'djvu', 'ofd', 'xps', 'txt', 'text', 'log', 'nfo', 'srt', 'vtt', 'ass', 'lrc'],
+  code: ['js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'pyw', 'ipynb', 'rs', 'go', 'c', 'cc', 'cpp', 'cxx', 'h', 'hpp', 'hh', 'java', 'kt', 'kts', 'cs', 'fs', 'php', 'rb', 'swift', 'm', 'mm', 'sh', 'bash', 'zsh', 'ps1', 'psm1', 'bat', 'cmd', 'html', 'htm', 'css', 'scss', 'sass', 'less', 'vue', 'svelte', 'astro', 'sql', 'lua', 'r', 'dart', 'zig', 'nim', 'pl', 'scala', 'groovy', 'gradle', 'cmake', 'proto', 'graphql', 'gql', 'glsl', 'hlsl', 'wgsl', 'json', 'jsonc', 'json5', 'yml', 'yaml', 'toml', 'ini', 'cfg', 'conf', 'env', 'xml', 'plist', 'properties', 'lock'],
+  archive: ['zip', '7z', 'rar', 'tar', 'gz', 'bz2', 'xz', 'tgz', 'tbz2', 'txz', 'zst', 'cab', 'iso', 'dmg', 'apk', 'ipa', 'jar', 'war', 'ear', 'crx', 'xpi', 'vsix', 'atoll-plugin', 'fish-plugin'],
+}
+const FILTER_SYS_SKIP = new Set(['$RECYCLE.BIN', 'System Volume Information', 'Recovery', '$WinREAgent', 'PerfLogs'])
+
+function hasHiddenRelPart(rel, showHidden) {
+  const parts = rel.split(/[\\/]/).filter(Boolean)
+  for (const seg of parts) {
+    if (FILTER_SYS_SKIP.has(seg)) return true
+    if (!showHidden && (seg.startsWith('.') || SEARCH_HIDDEN.has(seg))) return true
+  }
+  return false
+}
+
+function relDirOf(baseAbs, parentDir) {
+  const rel = path.relative(baseAbs, parentDir)
+  return !rel || rel === '.' || rel.startsWith('..') ? '' : rel
+}
+
+async function filterViaEverything(abs, extList, limit, showHidden) {
+  // 快速探测已运行的 Everything（不冷启动拉起，避免筛选切换卡等待），有则毫秒级返回
+  let port = null
+  const cands = everythingPort ? [everythingPort] : EVERYTHING_PORTS
+  for (const p of cands) {
+    const j = await httpGetJson(`http://127.0.0.1:${p}/?json=1&search=&count=1`, 250)
+    if (j && typeof j.totalResults === 'number' && j.totalResults > 0) { port = p; everythingPort = p; break }
+  }
+  if (!port) return null
+  const prefix = abs.endsWith('\\') ? abs : abs + '\\'
+  const query = `"${prefix.replace(/"/g, '')}" file: ext:${extList.join(';')}`
+  const fetchCount = Math.min(1000, Math.max(limit * 2, 400))
+  const url = `http://127.0.0.1:${port}/?json=1&search=${encodeURIComponent(query)}&count=${fetchCount}&path_column=1&size_column=1&date_modified_column=1&sort=date_modified&ascending=0`
+  const j = await httpGetJson(url, 2500)
+  if (!j || !Array.isArray(j.results)) return null
+  const prefixLower = prefix.toLowerCase()
+  const entries = []
+  for (const x of j.results) {
+    if (x.type === 'folder') continue
+    const parent = x.path || ''
+    const name = x.name || ''
+    if (!parent || !name) continue
+    const full = path.join(parent, name)
+    if (!full.toLowerCase().startsWith(prefixLower)) continue
+    const relDir = relDirOf(abs, parent)
+    if (hasHiddenRelPart(relDir ? `${relDir}\\${name}` : name, showHidden)) continue
+    const ext = path.extname(name).slice(1).toLowerCase()
+    entries.push({
+      name, path: full, isDir: false,
+      size: Number(x.size) || 0,
+      mtime: filetimeToMs(x.date_modified),
+      ext,
+      relDir,
+    })
+    if (entries.length >= limit) break
+  }
+  const total = Math.max(entries.length, Number(j.totalResults) || entries.length)
+  return { path: abs, entries, total, truncated: total > entries.length || j.results.length >= fetchCount, source: 'everything', recursive: true }
+}
+
+async function filterByScan(abs, extSet, limit, showHidden) {
+  const deadline = Date.now() + 3800
+  const maxScan = 90000
+  const maxDepth = 6
+  const results = []
+  let scanned = 0
+  let truncated = false
+  let queue = [{ dir: abs, depth: 0 }]
+  const CHUNK = 96
+
+  while (queue.length && results.length < limit) {
+    if (scanned >= maxScan || Date.now() > deadline) { truncated = true; break }
+    const next = []
+    for (let i = 0; i < queue.length && results.length < limit; i += CHUNK) {
+      if (scanned >= maxScan || Date.now() > deadline) { truncated = true; break }
+      const chunk = queue.slice(i, i + CHUNK)
+      const lists = await Promise.all(chunk.map(c =>
+        fs.promises.readdir(c.dir, { withFileTypes: true }).then(es => ({ c, es })).catch(() => null)))
+      for (const it of lists) {
+        if (!it || results.length >= limit) continue
+        const relDir = relDirOf(abs, it.c.dir)
+        for (const e of it.es) {
+          if (results.length >= limit) { truncated = true; break }
+          if (scanned >= maxScan || Date.now() > deadline) { truncated = true; break }
+          const name = e.name
+          if (!name) continue
+          if (FILTER_SYS_SKIP.has(name)) continue
+          if (!showHidden && name.startsWith('.')) continue
+          if (e.isSymbolicLink && e.isSymbolicLink()) continue
+          const full = path.join(it.c.dir, name)
+          scanned++
+          if (e.isDirectory()) {
+            if (!showHidden && SEARCH_HIDDEN.has(name)) continue
+            if (it.c.depth < maxDepth) next.push({ dir: full, depth: it.c.depth + 1 })
+          } else {
+            const dot = name.lastIndexOf('.')
+            const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+            if (ext && extSet.has(ext)) {
+              results.push({ name, path: full, isDir: false, size: 0, mtime: 0, ext, relDir })
+            }
+          }
+        }
+      }
+    }
+    queue = next
+  }
+
+  // 只对命中的结果并发 stat 补充文件大小与修改时间
+  await Promise.all(results.map(async it => {
+    try { const s = await fs.promises.stat(it.path); it.size = s.size; it.mtime = s.mtimeMs } catch { /* 0 兜底 */ }
+  }))
+  return { path: abs, entries: results, total: results.length, truncated, source: 'scan', recursive: true }
+}
+
+async function filterDirByCategory(targetPath, category, list, showHidden = false, limit = 400) {
+  const abs = resolveSafe(targetPath, list)
+  const st = await fs.promises.stat(abs)
+  if (!st.isDirectory()) throw new Error('不是目录：' + abs)
+  const extList = FILTER_EXTS[category]
+  if (!extList) throw new Error('不支持的筛选分类：' + category)
+  const cap = Math.max(20, Math.min(600, Number(limit) || 400))
+  const via = await filterViaEverything(abs, extList, cap, !!showHidden)
+  if (via) return { ...via, filter: category }
+  const scanned = await filterByScan(abs, new Set(extList), cap, !!showHidden)
+  return { ...scanned, filter: category }
 }
 
 async function loadConfig() {
@@ -591,8 +724,8 @@ async function syncDockState(ctx, opts) {
 }
 
 createPlugin({
-  // 宿主通过 FISH_PLUGIN_ID 传入当前包声明的 id；缺省时与 plugin.json 保持一致。
-  id: process.env.FISH_PLUGIN_ID || 'jassdingk.filemgr',
+  // 宿主通过 ATOLL_PLUGIN_ID（旧版 FISH_PLUGIN_ID）传入当前包声明的 id；缺省时与 plugin.json 保持一致。
+  id: process.env.ATOLL_PLUGIN_ID || process.env.FISH_PLUGIN_ID || 'jassdingk.filemgr',
   activate: async ctx => {
     context = ctx
     const config = await loadConfig()
@@ -788,6 +921,12 @@ createPlugin({
       return { name: row.name, ext: row.ext, kind: row.isDir ? 'dir' : kindOf(row.ext), size: row.size, mtime: row.mtime }
     }),
 
+    // 按分类递归筛选当前目录（图片 / 文档 / 代码 / 压缩包）
+    'preview.filter': guard(async params => {
+      const cat = String(params.filter || '').trim()
+      return filterDirByCategory(params.path, cat, activeRoots(), !!params.showHidden, params.limit)
+    }),
+
     // 全局文件搜索：有 Everything 走它的索引（秒级全盘），没有则回退 searchFiles 遍历
     'preview.search': guard(async params => {
       const q = String(params.query || '').trim()
@@ -931,6 +1070,11 @@ createPlugin({
     'stash.hideBar': guard(async () => { await morph(context, 'ball'); return { hidden: true } }),
     // G5：打开本插件的管理页（pages[] 里 id='main'）。
     'stash.openManager': guard(async () => { try { await context.dock.openPage('main'); return { opened: true } } catch (e) { return { opened: false, why: e && e.message } } }),
+    // ── 外观设置（对标官方插件 atoll.clash / atoll.magpie）────────────────
+    'appearance.get': guard(async () => ({ appearance: await readAppearance(context.storage) })),
+    'appearance.save': guard(async params => ({ appearance: await savePatch(context.storage, params) })),
+    'appearance.wallpaper': guard(async params => ({ appearance: await saveWallpaper(context.storage, params) })),
+
     // 长条按内容自适应：等宽胶囊（width:'dock'）+ 按换行增高，高度顶到 BAR_MAX_H 才在条内滚动。
     // 只改高度、不补间（内容多一行不需要动效），显式 duration:0 回到瞬时。
     'stash.resize': guard(async params => {

@@ -10,58 +10,108 @@
 <title>文件管理</title>
 </head>
 <body data-layout="double">
+<!-- 自定义背景图片独立渲染层：与外观预览画布共享同一套缩放/位移坐标与遮挡变量，确保所见即所得 -->
+<div id="fm-wall-layer" class="fm-wall-layer" aria-hidden="true" hidden>
+  <img id="fm-wall-img" class="fm-wall-img" alt="" draggable="false">
+  <div class="fm-wall-veil"></div>
+</div>
 <main class="fm">
   <header class="fm-head">
     <div class="identity">
+      <span id="fm-brand-ico" class="fm-brand-ico" aria-hidden="true"></span>
       <h1 id="title">文件管理</h1>
       <span id="file-meta" class="fm-meta" role="status"></span>
       <span id="state" role="status">正在加载…</span>
+    </div>
+    <div class="fm-head-actions">
+      <button id="btn-toggle-stash" class="head-toggle" type="button" title="折叠 / 展开左侧暂存栏">
+        <span class="ico-slot" data-ui-ico="sidebarCollapse"></span>
+        <span class="lbl">暂存栏</span>
+      </button>
+      <button id="btn-toggle-split" class="head-toggle" type="button" title="切换工作区布局：上下分栏 / 左右分栏">
+        <span class="ico-slot" data-ui-ico="splitV"></span>
+        <span class="lbl">上下分栏</span>
+      </button>
+      <button id="btn-toggle-look" class="head-toggle" type="button" title="外观设置（背景图片、液态玻璃、字体颜色）">
+        <span class="ico-slot" data-ui-ico="palette"></span>
+        <span class="lbl">外观</span>
+      </button>
     </div>
   </header>
 
   <p id="error" role="alert"></p>
 
-  <div class="fm-body">
+  <div class="fm-body" id="fm-body" data-stash-collapsed="false">
     <!-- ============ 左：文件暂存（中转站） ============ -->
     <section id="stash-col" aria-label="文件暂存">
-      <h2 class="fm-col-title">文件暂存</h2>
-      <nav class="toolbar stash-toolbar" aria-label="暂存操作">
-        <button id="btn-add-files" title="添加文件（弹出系统文件选择窗口）">添加文件</button>
-        <button id="btn-copy-path" title="复制选中项的完整路径">复制路径</button>
-        <button id="btn-copy-file" title="把选中项复制为文件（可粘贴到资源管理器）">复制为文件</button>
-        <button id="btn-remove" title="从暂存移除选中项">移除</button>
-        <button id="btn-select-all" title="全选 / 取消全选">全选</button>
-      </nav>
+      <!-- 折叠态竖向收纳条：仍可作为拖放接收目标 -->
+      <div id="stash-rail" class="stash-rail" hidden>
+        <button id="btn-expand-stash" class="rail-btn" type="button" title="展开文件暂存栏">
+          <span class="ico-slot" data-ui-ico="sidebarExpand"></span>
+        </button>
+        <div class="rail-body" title="拖放文件到此处直接加入暂存">
+          <span class="ico-slot rail-tray" data-ui-ico="tray" data-ui-size="18"></span>
+          <span id="stash-rail-count" class="rail-count">0</span>
+          <span class="rail-label">暂存</span>
+        </div>
+      </div>
 
-      <!-- 暂存区主体：分组标签 + 可折叠分组列表 + 拖入目标 -->
-      <section id="stash" aria-label="暂存区">
-        <!-- 暂存区顶部的分组标签栏：新建组按钮 + 可收起/展开的分组标签 -->
-        <section id="groupbar" aria-label="分组">
-          <div class="group-ops">
-            <button id="btn-group-new" class="ghost" title="在暂存区新建分组标签">＋ 新建组</button>
-            <input id="group-new-input" class="group-new-input" type="text" placeholder="分组名，回车确认"
-              maxlength="40" hidden autocomplete="off" spellcheck="false" aria-label="新分组名称" />
-            <button id="btn-group-new-ok" class="ghost" title="确认新建分组" hidden>确定</button>
-            <!-- 删除分组不再放独立按钮：直接用分组标签右侧的 ×（stash-tag-del）。 -->
-            <label class="move-label">移动到组
-              <select id="move-to">
-                <option value="">（未分组）</option>
-              </select>
-            </label>
+      <div id="stash-inner" class="stash-inner">
+        <div class="stash-head">
+          <div class="stash-title-wrap">
+            <h2 class="fm-col-title">文件暂存</h2>
+            <span id="stash-count-badge" class="count-pill">0</span>
           </div>
+          <button id="btn-collapse-stash" class="icon-btn" type="button" title="折叠暂存栏（释放浏览与预览宽度）" aria-label="折叠暂存栏">
+            <span class="ico-slot" data-ui-ico="sidebarCollapse"></span>
+          </button>
+        </div>
+
+        <nav class="toolbar stash-toolbar" aria-label="暂存操作">
+          <button id="btn-add-files" class="primary compact" title="添加文件（弹出系统文件选择窗口）">
+            <span class="ico-slot" data-ui-ico="plus"></span><span>添加</span>
+          </button>
+          <button id="btn-copy-path" class="compact" title="复制选中项的完整路径">
+            <span class="ico-slot" data-ui-ico="copy"></span><span>路径</span>
+          </button>
+          <button id="btn-copy-file" class="compact" title="把选中项复制为文件（可粘贴到资源管理器）">
+            <span class="ico-slot" data-ui-ico="fileCopy"></span><span>文件</span>
+          </button>
+          <button id="btn-remove" class="compact danger-ghost" title="从暂存移除选中项">
+            <span class="ico-slot" data-ui-ico="trash"></span><span>移除</span>
+          </button>
+          <button id="btn-select-all" class="compact ghost" title="全选 / 取消全选">
+            <span class="ico-slot" data-ui-ico="checkAll"></span><span>全选</span>
+          </button>
+        </nav>
+
+        <!-- 暂存区主体：分组标签 + 可折叠分组列表 + 拖入目标 -->
+        <section id="stash" aria-label="暂存区">
+          <section id="groupbar" aria-label="分组">
+            <div class="group-ops">
+              <button id="btn-group-new" class="ghost" title="在暂存区新建分组标签">＋ 新建组</button>
+              <input id="group-new-input" class="group-new-input" type="text" placeholder="分组名，回车确认"
+                maxlength="40" hidden autocomplete="off" spellcheck="false" aria-label="新分组名称" />
+              <button id="btn-group-new-ok" class="ghost" title="确认新建分组" hidden>确定</button>
+              <label class="move-label">移至
+                <select id="move-to">
+                  <option value="">（未分组）</option>
+                </select>
+              </label>
+            </div>
+          </section>
+
+          <div id="list" role="listbox" aria-multiselectable="true" aria-label="暂存的文件"></div>
+          <div id="empty" class="empty" hidden>
+            <div class="empty-icon" data-ui-ico="tray" data-ui-size="32"></div>
+            <p class="empty-title">暂存区是空的</p>
+            <p class="note">将右侧文件拖进来，或点上方「添加」</p>
+          </div>
+          <div id="drop-overlay" hidden><span>松开即可加入暂存</span></div>
         </section>
 
-        <!-- 分组标签 + 折叠列表都在这里 -->
-        <div id="list" role="listbox" aria-multiselectable="true" aria-label="暂存的文件"></div>
-        <div id="empty" class="empty" hidden>
-          <p class="empty-icon">📥</p>
-          <p>暂存区是空的。</p>
-          <p class="note">从资源管理器把文件拖进来，或点上方「添加文件」。</p>
-        </div>
-        <div id="drop-overlay" hidden><span>松开即可加入暂存</span></div>
-      </section>
-
-      <p id="foot" class="note"></p>
+        <p id="foot" class="note"></p>
+      </div>
     </section>
 
     <!-- 外层分隔条：拖动改变暂存栏宽度 -->
@@ -72,17 +122,28 @@
     <!-- ============ 右：文件预览（浏览 + 预览） ============ -->
     <div id="preview-col">
       <nav class="toolbar preview-toolbar" aria-label="浏览操作">
-        <button id="open" class="primary" title="打开文件夹">打开文件夹</button>
-        <button id="up" title="上一级">上一级</button>
-        <button id="refresh" title="刷新">刷新</button>
-        <button id="fav-open" title="常用文件夹" class="ghost">★</button>
-        <button id="fav-pin-btn" title="固定当前文件夹" class="ghost" hidden>📌</button>
+        <button id="open" class="primary compact" title="打开文件夹">
+          <span class="ico-slot" data-ui-ico="folderOpen"></span><span>打开文件夹</span>
+        </button>
+        <button id="up" class="icon-btn" title="上一级" aria-label="上一级">
+          <span class="ico-slot" data-ui-ico="arrowUp"></span>
+        </button>
+        <button id="refresh" class="icon-btn" title="刷新" aria-label="刷新">
+          <span class="ico-slot" data-ui-ico="refresh"></span>
+        </button>
+        <button id="fav-open" class="icon-btn" title="常用文件夹" aria-label="常用文件夹">
+          <span class="ico-slot" data-ui-ico="star"></span>
+        </button>
+        <button id="fav-pin-btn" class="icon-btn" title="固定当前文件夹" aria-label="固定当前文件夹" hidden>
+          <span class="ico-slot" data-ui-ico="pin"></span>
+        </button>
         <div id="search-box" class="search-box">
+          <span class="search-ico" data-ui-ico="search" data-ui-size="13"></span>
           <input id="search-input" type="search" placeholder="搜索所有磁盘…" autocomplete="off" spellcheck="false" aria-label="搜索所有磁盘里的文件" title="输入关键字后停顿或回车，检索「位置」里所有磁盘/根目录下的文件">
-          <button id="search-clear" class="ghost tiny" type="button" title="清除搜索" hidden>✕</button>
+          <button id="search-clear" class="ghost tiny" type="button" title="清除搜索" aria-label="清除搜索" hidden>
+            <span class="ico-slot" data-ui-ico="close" data-ui-size="12"></span>
+          </button>
         </div>
-        <!-- 浮层必须放在 .preview-toolbar 里面：它是 position:relative 的定位祖先，
-             放到 nav 外面会以 #preview-col 为基准、top:100% 直接掉到整个预览列下面看不见。 -->
         <div id="fav-pop" class="fav-pop" hidden>
           <div id="fav-pinned" class="fav-section" hidden>
             <div class="fav-label">固定</div>
@@ -104,17 +165,47 @@
             <button type="button" id="jump-cancel">取消</button>
           </div>
         </form>
-        <p class="note">想挑文件夹直接点顶栏的「打开文件夹」，会弹出 Windows 系统自己的选择窗口。</p>
+        <p class="note">想挑文件夹直接点顶栏的「打开文件夹」，会弹出目录选择器。</p>
       </section>
 
-      <div class="workspace">
+      <div class="workspace" id="workspace" data-split="vertical">
         <aside id="side">
           <section id="browse" aria-label="文件夹">
-            <div id="browse-crumbs" class="crumbs"></div>
-            <div id="browse-tools" class="browse-tools">
-              <button id="browse-hidden" class="ghost tiny" type="button"
-                      title="显示或隐藏以 . 开头的文件、node_modules 等">显示隐藏</button>
+            <!-- 目录多标签栏 -->
+            <div id="browse-tabs" class="browse-tabs" role="tablist" aria-label="目录标签页">
+              <div id="browse-tabs-list" class="browse-tabs-list"></div>
+              <button id="btn-new-tab" class="tab-new-btn" type="button" title="新建目录标签页" aria-label="新建标签页">
+                <span class="ico-slot" data-ui-ico="plus" data-ui-size="13"></span>
+              </button>
             </div>
+
+            <div id="browse-crumbs" class="crumbs"></div>
+
+            <div id="browse-tools" class="browse-tools">
+              <div id="browse-filters" class="filter-bar" role="group" aria-label="类型筛选">
+                <button type="button" class="filter-pill on" data-filter="all">全部</button>
+                <button type="button" class="filter-pill" data-filter="dir">文件夹</button>
+                <button type="button" class="filter-pill" data-filter="image">图片</button>
+                <button type="button" class="filter-pill" data-filter="doc">文档</button>
+                <button type="button" class="filter-pill" data-filter="code">代码</button>
+                <button type="button" class="filter-pill" data-filter="archive">压缩包</button>
+              </div>
+              <div class="browse-tools-right">
+                <button id="browse-hidden" class="ghost tiny" type="button"
+                        title="显示或隐藏以 . 开头的文件、node_modules 等">
+                  <span class="ico-slot" data-ui-ico="eyeOff" data-ui-size="12"></span><span>隐藏项</span>
+                </button>
+                <div class="view-seg" role="group" aria-label="切换列表或网格视图">
+                  <button id="btn-view-list" class="seg-btn on" type="button" title="列表视图" aria-pressed="true">
+                    <span class="ico-slot" data-ui-ico="list" data-ui-size="13"></span>
+                  </button>
+                  <button id="btn-view-grid" class="seg-btn" type="button" title="缩略图网格视图" aria-pressed="false">
+                    <span class="ico-slot" data-ui-ico="grid" data-ui-size="13"></span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div id="browse-head" class="browse-head" role="row">
               <span aria-hidden="true"></span><span aria-hidden="true"></span>
               <button type="button" role="columnheader" data-sort="name">名称</button>
@@ -122,10 +213,13 @@
               <button type="button" role="columnheader" data-sort="size">大小</button>
               <button type="button" role="columnheader" data-sort="mtime">修改时间</button>
             </div>
+
             <div id="browse-list" class="filelist" aria-multiselectable="true"></div>
+
             <div id="browse-foot" class="browse-foot">
-              <button id="browse-up" class="ghost" type="button">← 上一级</button>
-              <button id="browse-refresh" class="ghost" type="button">刷新</button>
+              <button id="browse-up" class="ghost tiny" type="button">← 上一级</button>
+              <button id="browse-refresh" class="ghost tiny" type="button">刷新</button>
+              <span id="browse-summary" class="browse-summary"></span>
             </div>
           </section>
 
@@ -139,9 +233,9 @@
             <p id="path-line" class="note" title=""></p>
           </section>
         </aside>
-        <div id="split" role="separator" aria-orientation="horizontal" aria-label="拖动调整上下两栏高度"
-             aria-valuemin="140" aria-valuemax="600" tabindex="0"
-             title="拖动调整上下高度，双击恢复默认"></div>
+        <div id="split" role="separator" aria-orientation="horizontal" aria-label="拖动调整文件列表与预览区大小"
+             aria-valuemin="140" aria-valuemax="680" tabindex="0"
+             title="拖动调整大小，双击恢复默认"></div>
         <section id="stage">
           <div id="crumbs" class="crumbs"></div>
           <div id="view"><p role="status">正在读取…</p></div>
@@ -149,6 +243,9 @@
       </div>
     </div>
   </div>
+
+  <!-- 外观设置面板（对标官方插件 atoll.clash / atoll.magpie：背景图片 + 分区域液态玻璃 + 字体颜色） -->
+  <section id="look-pane" class="look-pane" aria-label="外观设置" hidden></section>
 </main>
 <!-- 框选矩形：position:fixed 跟随视口坐标，由 page.js 的 wireBrowseSelect() 控制显隐 -->
 <div id="rubber" aria-hidden="true"></div>
@@ -168,6 +265,7 @@
     </footer>
   </div>
 </div>
+<script src="icons.js"></script>
 <script src="page.js"></script>
 </body>
 </html>

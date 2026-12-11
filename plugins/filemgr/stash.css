@@ -1,67 +1,112 @@
-/* 文件暂存页样式。沿用 dock.css 的设计变量，深色/浅色主题均适用。 */
+/* 文件暂存页样式。沿用 dock.css 的设计变量，深色/浅色/液态玻璃主题均适用。 */
 
 /* 分组条 */
-#groupbar{padding:12px 14px 10px}
-#groups{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+#groupbar{padding:0}
+#groups{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
 #groups .g{min-height:26px;padding:2px 12px;border:1px solid var(--dock-line);border-radius:999px;background:var(--dock-bg);color:var(--dock-muted);font-size:12px;font-weight:600;cursor:pointer}
 #groups .g:hover{filter:brightness(1.15)}
-#groups .g[aria-pressed=true]{background:var(--dock-accent);border-color:var(--dock-accent);color:var(--dock-accent-ink)}
+#groups .g[aria-pressed=true]{background:var(--dock-accent);border-color:var(--dock-accent);color:var(--dock-accent-ink,#04122b)}
 #groups .g .cnt{opacity:.7;font-weight:400;margin-left:4px}
-.group-ops,.tag-ops{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-.group-ops{margin:0 0 10px}
-button.ghost{background:transparent;border-style:dashed;opacity:.85}
-.move-label{display:flex;align-items:center;gap:6px;margin:0;color:var(--dock-muted);font-size:12px;white-space:nowrap;flex:0 0 auto}
-#move-to{width:auto;min-width:120px;min-height:26px;padding:2px 8px;font-size:12px;flex:0 1 auto}
+.group-ops,.tag-ops{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.group-ops{margin:0}
+button.ghost{background:transparent;border-color:transparent;opacity:.88}
+.move-label{display:flex;align-items:center;gap:5px;margin:0 0 0 auto;color:var(--dock-muted);font-size:11.5px;white-space:nowrap;flex:0 0 auto}
+#move-to{width:auto;min-width:96px;max-width:140px;min-height:25px;height:25px;padding:1px 8px;font-size:11.5px;border-radius:8px;flex:0 1 auto}
 .tag-filter{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
 .tag-filter:empty{margin:0}
 .chip{display:inline-flex;align-items:center;gap:4px;min-height:22px;padding:1px 10px;border:1px solid var(--dock-line);border-radius:999px;background:var(--dock-control);color:var(--dock-text);font-size:12px;cursor:pointer}
 .chip:hover{filter:brightness(1.15)}
-.chip[aria-pressed=true]{background:var(--dock-accent);border-color:var(--dock-accent);color:var(--dock-accent-ink)}
+.chip[aria-pressed=true]{background:var(--dock-accent);border-color:var(--dock-accent);color:var(--dock-accent-ink,#04122b)}
 .chip .x{opacity:.6}
-.tag-ops{margin:0}
-.tag-ops input{flex:1;min-width:140px;max-width:240px;min-height:26px;padding:2px 10px;font-size:12px}
 
-/* 暂存区主体 */
+/* 暂存区主体与微卡片 */
 #stash{position:relative;padding:0;overflow:visible}
 #stash.drag-over{outline:2px dashed var(--dock-accent);outline-offset:-2px}
 #list{min-height:120px}
-.row{display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid var(--dock-line);cursor:default;user-select:none}
-.row:last-child{border-bottom:0}
-.row:hover{background:var(--dock-control)}
-/* 选中态：淡 accent 底 + 左侧竖线，正文保持原色 —— 整片蓝底加深蓝字会把
-   分组徽标、备注这些灰色小字吞掉（可读优先）。 */
-.row.selected{background:color-mix(in srgb,var(--dock-accent) 14%,transparent);color:var(--dock-text);
-  box-shadow:inset 2px 0 0 var(--dock-accent)}
-.row.selected .nm{color:var(--dock-text);font-weight:700}
-.row.selected .grp,.row.selected .note,.row.selected .chip{color:var(--dock-text);border-color:color-mix(in srgb,var(--dock-accent) 55%,transparent)}
-.row.selected .chip{background:color-mix(in srgb,var(--dock-accent) 22%,transparent)}
-.row.missing{opacity:.55}
-.row .ico{width:22px;text-align:center;flex:none;font-size:14px}
-.row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-.row .grp{flex:none;font-size:12px;color:var(--dock-muted);border:1px solid var(--dock-line);border-radius:999px;padding:0 8px;line-height:18px}
-.row .tags{display:flex;flex-wrap:wrap;gap:4px;flex:none;max-width:40%}
-.row .chip{min-height:18px;padding:0 8px;font-size:11px;cursor:default}
-.row .note{flex:none;font-size:12px;margin:0}
-.row .miss{flex:none;font-size:12px;color:#ff9f0a;margin:0}
+#list .row.stash-card{
+  display:flex;align-items:center;gap:9px;
+  padding:6px 8px;margin:4px 0;
+  border:1px solid transparent;border-radius:10px;
+  background:color-mix(in srgb,var(--dock-control) 42%,transparent);
+  cursor:default;user-select:none;
+  transition:background .14s,border-color .14s,box-shadow .14s;
+}
+#list .row.stash-card:hover{
+  background:color-mix(in srgb,var(--dock-control) 82%,transparent);
+  border-color:color-mix(in srgb,var(--dock-line) 85%,transparent);
+}
+#list .row.stash-card.selected{
+  background:color-mix(in srgb,var(--dock-accent) 14%,transparent);
+  border-color:color-mix(in srgb,var(--dock-accent) 45%,transparent);
+  box-shadow:inset 3px 0 0 var(--dock-accent);
+  color:var(--dock-text);
+}
+#list .row.stash-card.missing{opacity:.58}
+
+/* 28x28 语义色图标底板 */
+#list .row.stash-card .ico-badge{
+  width:28px;height:28px;flex:none;
+  display:inline-flex;align-items:center;justify-content:center;
+  border-radius:8px;
+  background:color-mix(in srgb,var(--dock-line) 38%,transparent);
+}
+#list .row.stash-card .ico-badge.cat-dir{background:rgba(245,184,65,.14)}
+#list .row.stash-card .ico-badge.cat-image{background:rgba(56,189,248,.14)}
+#list .row.stash-card .ico-badge.cat-code{background:rgba(167,139,250,.14)}
+#list .row.stash-card .ico-badge.cat-markdown,
+#list .row.stash-card .ico-badge.cat-word{background:rgba(59,130,246,.14)}
+#list .row.stash-card .ico-badge.cat-excel{background:rgba(52,211,153,.14)}
+#list .row.stash-card .ico-badge.cat-ppt{background:rgba(251,146,60,.14)}
+#list .row.stash-card .ico-badge.cat-pdf{background:rgba(248,113,113,.14)}
+#list .row.stash-card .ico-badge.cat-archive{background:rgba(251,191,36,.14)}
+#list .row.stash-card .ico-badge.cat-audio{background:rgba(244,114,182,.14)}
+#list .row.stash-card .ico-badge.cat-video{background:rgba(251,113,133,.14)}
+#list .row.stash-card .ico-badge.cat-config{background:rgba(45,212,191,.14)}
+
+#list .stash-card-info{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+#list .stash-card-info .nm{font-size:12.5px;font-weight:600;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dock-text)}
+#list .stash-card-sub{display:flex;align-items:center;gap:6px;font-size:11px;line-height:1.2;color:var(--dock-muted)}
+#list .stash-card-sub .note{margin:0;font-size:11px;color:var(--dock-muted);font-variant-numeric:tabular-nums}
+#list .stash-card-sub .miss{font-size:11px;color:#ff9f0a;font-weight:600}
+
+/* 悬浮动作图标组 */
+#list .stash-card-actions{
+  flex:none;display:inline-flex;align-items:center;gap:2px;
+  opacity:0;transition:opacity .14s;
+}
+#list .row.stash-card:hover .stash-card-actions,
+#list .row.stash-card:focus-within .stash-card-actions,
+#list .row.stash-card.selected .stash-card-actions{opacity:1}
+#list .stash-act-btn{
+  width:24px;height:24px;border-radius:7px;
+  display:inline-flex;align-items:center;justify-content:center;
+  color:var(--dock-muted);cursor:pointer;background:transparent;
+  transition:background .12s,color .12s;
+}
+#list .stash-act-btn:hover,#list .stash-act-btn:focus-visible{
+  background:color-mix(in srgb,var(--dock-accent) 20%,transparent);
+  color:var(--dock-accent);outline:none;
+}
+#list .stash-act-btn.danger:hover,#list .stash-act-btn.danger:focus-visible{
+  background:rgba(255,95,87,.18);color:#ff6b7a;
+}
 
 /* 拖入浮层 */
-#drop-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--dock-accent) 18%,transparent);border-radius:18px;z-index:5;pointer-events:none}
-#drop-overlay span{padding:8px 20px;border-radius:999px;background:var(--dock-accent);color:var(--dock-accent-ink);font-weight:700;box-shadow:0 4px 16px #0006}
+#drop-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--dock-accent) 16%,transparent);backdrop-filter:blur(4px);border-radius:12px;z-index:5;pointer-events:none}
+#drop-overlay span{padding:7px 18px;border-radius:999px;background:var(--dock-accent);color:var(--dock-accent-ink,#04122b);font-size:12.5px;font-weight:700;box-shadow:0 4px 16px rgba(0,0,0,.35)}
 
 /* 空状态 */
-.empty{text-align:center;padding:36px 12px}
-.empty-icon{font-size:30px;margin:0 0 6px}
-.empty p{margin:4px 0}
+.empty{text-align:center;padding:34px 14px;display:flex;flex-direction:column;align-items:center;gap:6px}
+.empty-icon{width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:var(--dock-muted);background:color-mix(in srgb,var(--dock-control) 65%,transparent);border:1px solid var(--dock-line);margin-bottom:4px;opacity:.85}
+.empty-title{margin:0;font-size:13px;font-weight:600;color:var(--dock-text)}
+.empty p{margin:0}
 
-/* 窄屏（≤700px）：分组操作条一行放不下「新建组 + 移动到组」时允许整组换行，
-   但「移动到组」内部绝不竖排断字 —— 标签 nowrap，下拉框自适应收缩，
-   否则会出现「移 动 到 组」逐字换行。 */
 @media(max-width:700px){
   #stash-col .group-ops{gap:6px}
-  #stash-col .move-label{gap:5px;font-size:12px;max-width:100%}
-  #stash-col #move-to{min-width:0;flex:0 1 auto;max-width:150px;padding:2px 6px}
+  #stash-col .move-label{gap:5px;font-size:11.5px;max-width:100%}
+  #stash-col #move-to{min-width:0;flex:0 1 auto;max-width:130px;padding:1px 6px}
 }
 @media(max-width:430px){
-  #stash-col .move-label{flex:1 1 100%;justify-content:space-between}
+  #stash-col .move-label{flex:1 1 100%;justify-content:space-between;margin-left:0}
   #stash-col #move-to{width:auto;flex:0 1 60%;max-width:60%;min-width:0}
 }

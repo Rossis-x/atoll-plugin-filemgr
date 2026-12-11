@@ -17,7 +17,9 @@ import { spawnSync } from 'node:child_process'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = path.resolve(HERE, '..')
 const DEV = path.join(PKG_ROOT, 'dist', 'filemgr')
-const ARCHIVE = path.join(PKG_ROOT, 'dist', 'jassdingk.filemgr.fish-plugin')
+const ARCHIVE_ATOLL = path.join(PKG_ROOT, 'dist', 'jassdingk.filemgr.atoll-plugin')
+const ARCHIVE_LEGACY = path.join(PKG_ROOT, 'dist', 'jassdingk.filemgr.fish-plugin')
+const ARCHIVE = fs.existsSync(ARCHIVE_ATOLL) ? ARCHIVE_ATOLL : ARCHIVE_LEGACY
 
 const C = { r: '\x1b[0m', b: '\x1b[1m', dim: '\x1b[2m', g: '\x1b[32m', y: '\x1b[33m', red: '\x1b[31m', cyan: '\x1b[36m' }
 const say = (...a) => console.log(...a)
@@ -49,7 +51,22 @@ if (!fs.existsSync(path.join(DEV, 'plugin.json'))) {
 
 const manifest = JSON.parse(fs.readFileSync(path.join(DEV, 'plugin.json'), 'utf8'))
 const version = manifest.version
-const HOST = path.join(os.homedir(), '.fish-dock', 'host')
+function resolveHostDir() {
+  const idx = argv.indexOf('--host')
+  if (idx >= 0 && argv[idx + 1]) return path.resolve(argv[idx + 1])
+  const cands = [
+    process.env.ATOLL_USER_DATA ? path.join(process.env.ATOLL_USER_DATA, 'host') : null,
+    path.join(os.homedir(), '.atoll', 'host'),
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Atoll', 'host') : null,
+    process.env.APPDATA ? path.join(process.env.APPDATA, 'Atoll', 'host') : null,
+    path.join(os.homedir(), '.fish-dock', 'host'),
+  ].filter(Boolean)
+  for (const dir of cands) {
+    if (fs.existsSync(path.join(dir, 'config', 'installed-plugins.json'))) return dir
+  }
+  return path.join(os.homedir(), '.atoll', 'host')
+}
+const HOST = resolveHostDir()
 const REGISTRY = path.join(HOST, 'config', 'installed-plugins.json')
 
 if (has('--path')) {
@@ -140,10 +157,13 @@ say('')
 say(`${C.g}✓ 已安装${C.r} ${C.b}${manifest.id}${C.r} v${version}${previous ? '（覆盖旧版）' : ''}`)
 
 // ---------- 提示重启 ----------
-const running = spawnSync('tasklist', ['/FI', 'IMAGENAME eq DSH-FISH.exe', '/NH'], { encoding: 'utf8' })
-if ((running.stdout || '').includes('DSH-FISH.exe')) {
+const runningAtoll = spawnSync('tasklist', ['/FI', 'IMAGENAME eq Atoll.exe', '/NH'], { encoding: 'utf8' })
+const runningFish = spawnSync('tasklist', ['/FI', 'IMAGENAME eq DSH-FISH.exe', '/NH'], { encoding: 'utf8' })
+if ((runningAtoll.stdout || '').includes('Atoll.exe')) {
+  say(`${C.y}${C.b}Atoll 正在运行${C.r} —— 需要重启它才会加载新版本`)
+} else if ((runningFish.stdout || '').includes('DSH-FISH.exe')) {
   say(`${C.y}${C.b}FISH Dock 正在运行${C.r} —— 需要重启它才会加载新版本：`)
   say(`  ${C.dim}右下角托盘图标退出，或任务管理器结束 DSH-FISH.exe，然后重新打开${C.r}`)
 } else {
-  say(`${C.dim}打开 FISH Dock 即可在插件页看到「文件管理」${C.r}`)
+  say(`${C.dim}打开 Atoll 即可在插件页看到「文件管理」${C.r}`)
 }

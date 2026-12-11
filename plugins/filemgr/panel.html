@@ -6,6 +6,7 @@
 <title>文件暂存</title>
 <style>
   :root{ color-scheme: dark; }
+  :root[data-dock-theme="light"]{ color-scheme: light; }
   *{ box-sizing:border-box; }
   html,body{ margin:0; height:100%; background:transparent; overflow:hidden;
     font:500 12px/1.3 ui-sans-serif,system-ui,"Segoe UI",sans-serif;
@@ -13,30 +14,49 @@
   /* 单一定形容器：铺满窗口。窗口尺寸由宿主补间；这里跟着铺满并连续改圆角，
      所以小球会平滑“长”成长条，而不是“大透明框里一个小球”。 */
   #pill{ width:100%; height:100%; display:flex; align-items:center; justify-content:center;
-    background:rgba(18,20,26,.94); border:1px solid rgba(255,255,255,.10);
+    background:var(--dock-bg,rgba(18,20,26,.94)); border:1px solid var(--dock-line,rgba(255,255,255,.10));
     overflow:hidden; position:relative; }
+  :root[data-dock-theme="light"] #pill{ background:rgba(250,250,252,.94); border-color:rgba(0,0,0,.08); }
+  :root[data-dock-glass="1"] #pill{
+    background:var(--dock-glass-surface,rgba(24,26,36,.38));
+    -webkit-backdrop-filter:blur(var(--dock-glass-surface-blur,18px)) saturate(1.48);
+    backdrop-filter:blur(var(--dock-glass-surface-blur,18px)) saturate(1.48);
+    border-color:var(--dock-glass-border,rgba(255,255,255,.16));
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.18);
+  }
   #balln{ display:none; font-weight:700; font-size:13px; }
   body.ball #balln{ display:block; }
   body.ball #bar{ display:none; }
   #bar{ width:100%; height:100%; display:flex; flex-direction:column; gap:4px; padding:6px 8px; }
   #head{ display:flex; align-items:center; gap:4px; }
   #title{ flex:1 1 auto; opacity:.7; font-size:11px; }
-  .btn{ appearance:none; border:0; background:rgba(255,255,255,.10); color:#dfe3ea; width:20px; height:20px;
+  .btn{ appearance:none; border:0; background:rgba(255,255,255,.10); color:var(--dock-text,#dfe3ea); width:20px; height:20px;
     border-radius:6px; font-size:15px; line-height:1; cursor:pointer; padding:0; }
+  :root[data-dock-theme="light"] .btn{ background:rgba(0,0,0,.06); }
+  :root[data-dock-glass="1"] .btn{ background:var(--dock-glass-control,rgba(42,46,62,.28)); border:1px solid var(--dock-glass-border,rgba(255,255,255,.16)); }
   .btn:hover{ background:rgba(255,255,255,.20); }
+  :root[data-dock-theme="light"] .btn:hover{ background:rgba(0,0,0,.12); }
   #chips{ display:flex; flex-wrap:wrap; gap:6px; overflow-y:auto; overflow-x:hidden; align-content:flex-start;
     flex:1 1 auto; min-height:0; scrollbar-width:thin; }
   #chips::-webkit-scrollbar{ width:6px; } #chips::-webkit-scrollbar-thumb{ background:rgba(255,255,255,.18); border-radius:3px; }
   .chip{ display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 6px 0 10px; border-radius:9px;
     background:rgba(255,255,255,.07); max-width:100%; }
+  :root[data-dock-theme="light"] .chip{ background:rgba(0,0,0,.05); }
+  :root[data-dock-glass="1"] .chip{ background:var(--dock-glass-control,rgba(42,46,62,.28)); border:1px solid var(--dock-glass-border,rgba(255,255,255,.16)); }
   .chip.missing{ opacity:.5; }
   .chip .ic{ flex:0 0 auto; width:14px; text-align:center; }
   .chip .nm{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .chip .x{ appearance:none; border:0; background:transparent; color:#9aa0ab; width:16px; height:16px;
+  .chip .x{ appearance:none; border:0; background:transparent; color:var(--dock-muted,#9aa0ab); width:16px; height:16px;
     font-size:13px; line-height:1; cursor:pointer; padding:0; border-radius:5px; }
   .chip .x:hover{ background:rgba(255,90,90,.25); color:#ffd0d0; }
   #empty{ opacity:.5; font-size:11px; padding:2px; }
   body.dragover #pill{ outline:2px dashed rgba(120,170,255,.8); outline-offset:-4px; }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))){
+    :root[data-dock-glass="1"] #pill{ background:var(--dock-bg,rgba(18,20,26,.94)); -webkit-backdrop-filter:none; backdrop-filter:none; }
+  }
+  @media (prefers-reduced-transparency: reduce){
+    :root[data-dock-glass="1"] #pill{ background:var(--dock-bg,rgba(18,20,26,.94)); -webkit-backdrop-filter:none; backdrop-filter:none; }
+  }
 </style>
 </head>
 <body>
