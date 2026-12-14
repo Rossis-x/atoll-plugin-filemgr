@@ -73,7 +73,10 @@ function stage(out) {
     storage: { directory: PLUGIN.directory, dataSchema: 1 },
     backend: { runtime: 'node', entry: `plugins/${PLUGIN.key}/backend.mjs` },
     capabilities: PLUGIN.capabilities,
-    pages: [{ id: 'main', title: PLUGIN.name, entry: `plugins/${PLUGIN.key}/page.html` }],
+    pages: [
+      { id: 'main', title: PLUGIN.name, entry: `plugins/${PLUGIN.key}/page.html` },
+      { id: 'stash', title: '文件暂存', entry: `plugins/${PLUGIN.key}/panel.html` },
+    ],
     files: manifestFiles,
   }
   const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8')

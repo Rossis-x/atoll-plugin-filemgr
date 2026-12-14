@@ -652,6 +652,7 @@ let stableCount = 0
 let syncBusy = false      // 防重入：dock.rect/open/close 都比 tick 慢，重叠会重复开窗
 let pendingState = null   // 忙的时候来事件 → 记最后一次，忙完立刻补应用
 let lastBallPos = null   // 上次胶囊可用时算出的球左上角（逻辑像素），唤醒时胶囊为 null 就用它走绝对定位
+let lastOpenErr = ''     // 记录最近一次 openWindow 错误，避免吞错同时防刷屏
 let hereTimer = null      // 「回到紧凑」的去抖定时器：stow 动画期间会短暂报 compact，别一看到就建窗
 const HERE_DEBOUNCE_MS = 80
 let waitCapsuleAt = 0     // 等主岛胶囊上报的起点（超时后不再等）
@@ -688,10 +689,15 @@ async function syncDockState(ctx, opts) {
       // 事件路径：宿主已在变化时去重，直接按当前状态执行。
       lastAwayKey = key; stableCount = STABLE_TICKS
     } else {
-      // 轮询兜底路径：与上次相同且已稳定就什么都不做（绝大多数 tick 走这里，零开销）。
-      if (key === lastAwayKey && stableCount >= STABLE_TICKS) return
-      if (key !== lastAwayKey) { lastAwayKey = key; stableCount = 0; return }
-      if (stableCount < STABLE_TICKS) { stableCount++; return }
+      // 轮询兜底路径：状态已稳定且窗口形态已与目标一致才跳过（零开销）；
+      // 若尚未开窗（如冷启动或等待 capsule 就绪），允许继续落入下方执行。
+      const synced = away ? !winHandle : !!winHandle
+      if (key === lastAwayKey && stableCount >= STABLE_TICKS && synced) return
+      if (key !== lastAwayKey) { lastAwayKey = key; stableCount = 1; return }
+      if (stableCount < STABLE_TICKS) {
+        stableCount++
+        if (stableCount < STABLE_TICKS) return
+      }
     }
     if (away) {
       if (winHandle) {
@@ -716,8 +722,12 @@ async function syncDockState(ctx, opts) {
       const t0 = Date.now()
       try {
         await openWindow(ctx, frame)
+        lastOpenErr = ''
         logWin('dock-state: opened ball ' + (Date.now() - t0) + 'ms' + (capsule ? '' : frame ? ' (cached@' + lastBallPos.x + ',' + lastBallPos.y + ')' : ' (no capsule yet)'))
-      } catch (_) {}
+      } catch (e) {
+        const msg = String((e && e.message) || e || 'openWindow failed')
+        if (msg !== lastOpenErr) { lastOpenErr = msg; logWin('dock-state: openWindow err', msg) }
+      }
       return
     }
   } catch (e) { logWin('dock-state err', e && e.message) } finally {
