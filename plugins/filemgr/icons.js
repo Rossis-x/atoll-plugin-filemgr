@@ -236,8 +236,9 @@
       ['path', { d: 'M4 13.5V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6.5M3.5 13.5h5.2l1.3 2.5h4l1.3-2.5h5.2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-3.5Z', ...S }],
     ],
     subisland: [
-      ['circle', { cx: 5.5, cy: 12, r: 2.5, ...S }],
-      ['rect', { x: 10, y: 8.5, width: 10.5, height: 7, rx: 3.5, ...S }],
+      ['circle', { cx: 12.5, cy: 12.5, r: 5, fill: 'currentColor', 'fill-opacity': 0.16, ...S }],
+      ['circle', { cx: 5.2, cy: 7.5, r: 2.1, fill: 'currentColor' }],
+      ['path', { d: 'M7.8 6.4A8.2 8.2 0 0 1 20 15.2', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', opacity: 0.65 }],
     ],
     network: [
       ['circle', { cx: 12, cy: 5.5, r: 2.2, ...S }],
