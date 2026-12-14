@@ -2,6 +2,7 @@
 // 所有业务方法都返回 {ok:true,...} 或 {ok:false,error}，便于页面显示真实原因。
 import path from 'node:path'
 import fs from 'node:fs'
+import os from 'node:os'
 import http from 'node:http'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -573,6 +574,45 @@ const OPEN_OPTS = { key: 'stash', page: 'stash', title: '文件暂存', ...BALL_
 
 function logWin(...args) { console.error('[filemgr]', ...args) }
 
+// 读取主岛宿主 config.json 的外观配置（按 mtime 缓存，只提取外观字段，不碰凭据），
+// 让独立外部窗口（子灵动岛）在宿主未直接推送 atoll:theme 时也能实时跟随主岛透明/液态玻璃外观。
+let hostLookCache = { file: '', mtime: -1, value: null }
+function findHostConfigFile() {
+  if (hostLookCache.file && fs.existsSync(hostLookCache.file)) return hostLookCache.file
+  const pluginData = process.env.ATOLL_PLUGIN_DATA || process.env.FISH_PLUGIN_DATA
+  const cands = [
+    pluginData ? path.resolve(pluginData, '..', 'host', 'config', 'config.json') : null,
+    process.env.ATOLL_USER_DATA ? path.join(process.env.ATOLL_USER_DATA, 'host', 'config', 'config.json') : null,
+    path.join(os.homedir(), '.atoll', 'host', 'config', 'config.json'),
+    path.join(os.homedir(), '.fish-dock', 'host', 'config', 'config.json'),
+  ].filter(Boolean)
+  for (const p of cands) {
+    try { if (fs.existsSync(p)) { hostLookCache.file = p; return p } } catch { /* ignore */ }
+  }
+  return ''
+}
+function readHostDockLook() {
+  const file = findHostConfigFile()
+  if (!file) return { found: false, mtime: 0, dockLook: null, display: 'island', islandTopLook: null, islandLook: null }
+  try {
+    const st = fs.statSync(file)
+    if (hostLookCache.value && hostLookCache.mtime === st.mtimeMs) return hostLookCache.value
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const value = {
+      found: true,
+      mtime: st.mtimeMs,
+      display: typeof raw.display === 'string' ? raw.display : 'island',
+      dockLook: raw.dockLook && typeof raw.dockLook === 'object' ? raw.dockLook : null,
+      islandTopLook: raw.islandTopLook && typeof raw.islandTopLook === 'object' ? raw.islandTopLook : null,
+      islandLook: raw.islandLook && typeof raw.islandLook === 'object' ? raw.islandLook : null,
+    }
+    hostLookCache = { file, mtime: st.mtimeMs, value }
+    return value
+  } catch {
+    return hostLookCache.value || { found: false, mtime: 0, dockLook: null, display: 'island', islandTopLook: null, islandLook: null }
+  }
+}
+
 async function openWindow(ctx, frameOverride) {
   const handle = await ctx.windows.open(frameOverride ? { ...OPEN_OPTS, ...frameOverride } : OPEN_OPTS)
   winHandle = handle
@@ -1084,6 +1124,7 @@ createPlugin({
     // G5：打开本插件的管理页（pages[] 里 id='main'）。
     'stash.openManager': guard(async () => { try { await context.dock.openPage('main'); return { opened: true } } catch (e) { return { opened: false, why: e && e.message } } }),
     // ── 外观设置（对标官方插件 atoll.clash / atoll.magpie）────────────────
+    'appearance.hostLook': guard(async () => readHostDockLook()),
     'appearance.get': guard(async () => ({ appearance: await readAppearance(context.storage) })),
     'appearance.save': guard(async params => ({ appearance: await savePatch(context.storage, params) })),
     'appearance.wallpaper': guard(async params => ({ appearance: await saveWallpaper(context.storage, params) })),
