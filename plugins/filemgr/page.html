@@ -75,11 +75,10 @@
             <span id="stash-count-badge" class="count-pill">0</span>
           </div>
           <div class="stash-head-right">
-            <label class="subisland-switch" title="开启 / 关闭主岛左侧的文件暂存子灵动岛（悬浮球）">
-              <span class="subisland-switch-lbl">子灵动岛</span>
-              <input id="chk-subisland" type="checkbox" checked aria-label="开启或关闭子灵动岛">
-              <span class="subisland-switch-track" aria-hidden="true"></span>
-            </label>
+            <button id="btn-toggle-subisland" class="icon-btn subisland-btn" type="button" aria-pressed="true"
+              data-tip="子灵动岛：已开启（点击关闭）" aria-label="开启或关闭子灵动岛">
+              <span class="ico-slot" data-ui-ico="subisland" data-ui-size="16"></span>
+            </button>
             <button id="btn-collapse-stash" class="icon-btn" type="button" title="折叠暂存栏（释放浏览与预览宽度）" aria-label="折叠暂存栏">
               <span class="ico-slot" data-ui-ico="sidebarCollapse"></span>
             </button>
