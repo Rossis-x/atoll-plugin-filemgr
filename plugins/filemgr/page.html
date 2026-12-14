@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="page.css">
 <link rel="stylesheet" href="stash.css">
 <link rel="stylesheet" href="filemgr.css">
+<link rel="stylesheet" href="extra-views.css">
 <title>文件管理</title>
 </head>
 <body data-layout="double">
@@ -23,6 +24,17 @@
       <span id="file-meta" class="fm-meta" role="status"></span>
       <span id="state" role="status">正在加载…</span>
     </div>
+    <nav id="fm-mode-tabs" class="fm-mode-tabs" role="tablist" aria-label="功能视图切换">
+      <button type="button" class="fm-mode-tab active" role="tab" aria-selected="true" data-mode="files">
+        <span class="ico-slot" data-ui-ico="folderOpen" data-ui-size="13"></span><span>文件浏览</span>
+      </button>
+      <button type="button" class="fm-mode-tab" role="tab" aria-selected="false" data-mode="ports">
+        <span class="ico-slot" data-ui-ico="network" data-ui-size="13"></span><span>本机端口</span>
+      </button>
+      <button type="button" class="fm-mode-tab" role="tab" aria-selected="false" data-mode="agents">
+        <span class="ico-slot" data-ui-ico="bot" data-ui-size="13"></span><span>Agent 产物</span>
+      </button>
+    </nav>
     <div class="fm-head-actions">
       <button id="btn-toggle-stash" class="head-toggle" type="button" title="折叠 / 展开左侧暂存栏">
         <span class="ico-slot" data-ui-ico="sidebarCollapse"></span>
@@ -119,8 +131,9 @@
          aria-valuemin="200" aria-valuemax="640" tabindex="0"
          title="拖动调整左右宽度，双击恢复默认"></div>
 
-    <!-- ============ 右：文件预览（浏览 + 预览） ============ -->
+    <!-- ============ 右：主工作区（文件浏览 / 本机端口 / Agent 产物） ============ -->
     <div id="preview-col">
+      <div id="files-view" class="tab-view">
       <nav class="toolbar preview-toolbar" aria-label="浏览操作">
         <button id="open" class="primary compact" title="打开文件夹">
           <span class="ico-slot" data-ui-ico="folderOpen"></span><span>打开文件夹</span>
@@ -241,6 +254,9 @@
           <div id="view"><p role="status">正在读取…</p></div>
         </section>
       </div>
+      </div>
+      <section id="ports-pane" class="tab-view" aria-label="本机占用端口" hidden></section>
+      <section id="agents-pane" class="tab-view" aria-label="Agent 会话产物" hidden></section>
     </div>
   </div>
 
@@ -266,6 +282,8 @@
   </div>
 </div>
 <script src="icons.js"></script>
+<script src="ports-ui.js"></script>
+<script src="agent-ui.js"></script>
 <script src="page.js"></script>
 </body>
 </html>

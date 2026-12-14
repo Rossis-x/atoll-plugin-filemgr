@@ -38,7 +38,7 @@ const CODE_EXT = new Set([
   'cmd', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'php', 'swift',
   'lua', 'pl', 'r', 'dart', 'sql', 'graphql', 'vue', 'svelte', 'diff', 'patch',
 ])
-const TEXT_EXT = new Set(['txt', 'text', 'csv', 'tsv', 'rtf', 'srt', 'vtt', 'nfo', 'readme', 'license', 'log'])
+const TEXT_EXT = new Set(['txt', 'text', 'csv', 'tsv', 'rtf', 'srt', 'vtt', 'nfo', 'readme', 'license', 'log', 'jsonl'])
 
 export function mimeOf(file) {
   return MIME[path.extname(file).toLowerCase()] || 'application/octet-stream'

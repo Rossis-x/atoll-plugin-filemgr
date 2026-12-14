@@ -9,6 +9,9 @@ import { createPlugin } from './sdk.mjs'
 import { roots, tree, meta, text, office, rawChunk, kindOf, resolveSafe } from './preview.mjs'
 import * as stash from './stash.mjs'
 import { readAppearance, savePatch, saveWallpaper } from './appearance-store.mjs'
+import { scanPorts, killPortProcess, openPortUrl } from './ports.mjs'
+import { scanAgentOutputs, scanJsonCleanup, recycleJsonFiles } from './agent-sessions.mjs'
+import { listScriptsView, updateScriptMeta, archiveScripts, removeArchivedScript } from './script-library.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -1074,6 +1077,23 @@ createPlugin({
     'appearance.get': guard(async () => ({ appearance: await readAppearance(context.storage) })),
     'appearance.save': guard(async params => ({ appearance: await savePatch(context.storage, params) })),
     'appearance.wallpaper': guard(async params => ({ appearance: await saveWallpaper(context.storage, params) })),
+
+    // ── 本机占用端口可视化与安全进程管理 ───────────────────────────────────
+    'ports.scan': guard(async params => scanPorts(params || {})),
+    'ports.kill': guard(async params => killPortProcess(params && params.pid)),
+    'ports.openUrl': guard(async params => openPortUrl(params && params.port)),
+
+    // ── Agent 会话产物分类、无用 JSON 清理与跨 Harness 脚本汇总库 ─────────
+    'agents.scan': guard(async params => scanAgentOutputs(params || {})),
+    'agents.jsonScan': guard(async params => scanJsonCleanup(params || {})),
+    'agents.jsonRecycle': guard(async params => recycleJsonFiles(params && params.paths)),
+    'agents.scriptsList': guard(async params => {
+      const scan = await scanAgentOutputs({})
+      return listScriptsView(context.storage, scan, params || {})
+    }),
+    'agents.scriptMeta': guard(async params => updateScriptMeta(context.storage, params || {})),
+    'agents.scriptsArchive': guard(async params => archiveScripts(context.storage, params || {})),
+    'agents.scriptRemoveArchived': guard(async params => removeArchivedScript(context.storage, params && params.id)),
 
     // 长条按内容自适应：等宽胶囊（width:'dock'）+ 按换行增高，高度顶到 BAR_MAX_H 才在条内滚动。
     // 只改高度、不补间（内容多一行不需要动效），显式 duration:0 回到瞬时。

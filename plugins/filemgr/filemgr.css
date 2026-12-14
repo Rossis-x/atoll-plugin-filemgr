@@ -51,7 +51,7 @@ button.icon-btn.pinned{
   color:var(--dock-muted);font-size:11.5px;padding:2px 9px;border-radius:999px;
   border:1px solid color-mix(in srgb,var(--dock-line) 70%,transparent);
   background:color-mix(in srgb,var(--dock-card) 60%,transparent);
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:440px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:240px;
 }
 .fm-head .fm-meta:empty{display:none}
 

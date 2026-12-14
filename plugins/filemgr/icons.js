@@ -235,6 +235,46 @@
     tray: [
       ['path', { d: 'M4 13.5V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6.5M3.5 13.5h5.2l1.3 2.5h4l1.3-2.5h5.2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-3.5Z', ...S }],
     ],
+    network: [
+      ['circle', { cx: 12, cy: 5.5, r: 2.2, ...S }],
+      ['circle', { cx: 5.5, cy: 17.5, r: 2.2, ...S }],
+      ['circle', { cx: 18.5, cy: 17.5, r: 2.2, ...S }],
+      ['path', { d: 'M12 7.7v3.8M12 11.5 6.8 15.6M12 11.5l5.2 4.1', ...S }],
+    ],
+    bot: [
+      ['rect', { x: 4.5, y: 7, width: 15, height: 11.5, rx: 3, ...S }],
+      ['path', { d: 'M12 4v3M9 12.5h.01M15 12.5h.01M9.5 15.5h5', ...S }],
+    ],
+    terminal: [
+      ['rect', { x: 3.5, y: 4.5, width: 17, height: 15, rx: 2.5, ...S }],
+      ['path', { d: 'm7.5 9.5 3 2.5-3 2.5M12.5 14.5h4', ...S }],
+    ],
+    broom: [
+      ['path', { d: 'M15.5 4.5 19.5 8.5M14 6l-5.5 5.5c-1.5 1.5-2.5 4-3 6.5 2.5-.5 5-1.5 6.5-3L17.5 9.5', ...S }],
+      ['path', { d: 'm8.5 11.5 4 4', ...S }],
+    ],
+    shield: [
+      ['path', { d: 'M12 3.5 5.5 6.2v5.4c0 4.2 2.8 7.5 6.5 8.9 3.7-1.4 6.5-4.7 6.5-8.9V6.2L12 3.5Z', ...S }],
+      ['path', { d: 'm9.5 12 1.8 1.8 3.5-3.6', ...S }],
+    ],
+    externalLink: [
+      ['path', { d: 'M14 4.5h5.5V10M19.5 4.5 11 13M18 13.5v4a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4', ...S }],
+    ],
+    archive: [
+      ['rect', { x: 3.5, y: 4.5, width: 17, height: 4, rx: 1, ...S }],
+      ['path', { d: 'M5 8.5v9.5a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18V8.5M10 12.5h4', ...S }],
+    ],
+    stop: [
+      ['circle', { cx: 12, cy: 12, r: 8.5, ...S }],
+      ['rect', { x: 9, y: 9, width: 6, height: 6, rx: 1, fill: 'currentColor' }],
+    ],
+    starFill: [
+      ['path', { d: 'm12 3.5 2.6 5.3 5.9.8-4.2 4.1 1 5.8L12 16.7 6.7 19.5l1-5.8-4.2-4.1 5.9-.8L12 3.5Z', fill: '#f5b841', stroke: '#f5b841', 'stroke-width': 1.4, 'stroke-linejoin': 'round' }],
+    ],
+    folderJump: [
+      ['path', { d: 'M3.5 7A1.5 1.5 0 0 1 5 5.5h4l1.7 2H19a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5V7Z', ...S }],
+      ['path', { d: 'm10.5 13 3.5-3.5m0 0h-2.5m2.5 0v2.5', ...S }],
+    ],
     brand: [
       ['path', { d: 'M3.5 7A2 2 0 0 1 5.5 5h4.1l1.9 2.2H18.5a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7Z', fill: 'rgba(94,155,255,0.22)', stroke: 'var(--dock-accent,#5e9bff)', 'stroke-width': 1.7, 'stroke-linejoin': 'round' }],
       ['path', { d: 'M8 13h8M8 16h5', stroke: 'var(--dock-accent,#5e9bff)', 'stroke-width': 1.6, 'stroke-linecap': 'round' }],

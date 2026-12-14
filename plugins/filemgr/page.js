@@ -2669,6 +2669,7 @@
   async function previewStashItem(item) {
     if (item.missing) { toast('文件缺失，无法预览'); return }
     try {
+      if (activeMode !== 'files') switchMode('files')
       await openPath(item.path)
     } catch (error) {
       fail('预览失败：' + (error && error.message ? error.message : String(error)))
@@ -3537,6 +3538,115 @@
   }
 
   if ($('btn-toggle-look')) $('btn-toggle-look').onclick = () => toggleLookPane()
+
+  // ================================================================ 顶栏三标签切换（文件浏览 | 本机端口 | Agent 产物）
+  let activeMode = 'files'
+
+  async function pickFolderViaDialog(initial, title) {
+    try {
+      const start = await call('preview.pickFolder', { path: initial || '', title: title || '选择文件夹' })
+      if (!start || !start.pending) return null
+      for (let i = 0; i < 180; i++) {
+        await new Promise(r => setTimeout(r, 500))
+        const res = await call('preview.pickResult', {})
+        if (!res.pending) return res.cancelled ? null : (res.path || null)
+      }
+    } catch (e) {
+      bad(e && e.message ? e.message : String(e))
+    }
+    return null
+  }
+
+  async function copyPlainText(str, okMsg) {
+    const val = String(str || '')
+    if (!val) return
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(val)
+      } else {
+        const ta = document.createElement('textarea')
+        ta.value = val
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        ta.remove()
+      }
+      bad('')
+      say(okMsg || '已复制')
+    } catch (e) {
+      bad('复制失败：' + (e && e.message ? e.message : String(e)))
+    }
+  }
+
+  function switchMode(mode) {
+    if (!['files', 'ports', 'agents'].includes(mode)) return
+    if (lookOpen) toggleLookPane(false)
+    if (activeMode === 'ports' && mode !== 'ports' && window.FmPortsUI) window.FmPortsUI.deactivate()
+    if (activeMode === 'agents' && mode !== 'agents' && window.FmAgentUI) window.FmAgentUI.deactivate()
+    activeMode = mode
+
+    const filesView = $('files-view')
+    const portsPane = $('ports-pane')
+    const agentsPane = $('agents-pane')
+    if (filesView) filesView.hidden = mode !== 'files'
+    if (portsPane) portsPane.hidden = mode !== 'ports'
+    if (agentsPane) agentsPane.hidden = mode !== 'agents'
+
+    const splitBtn = $('btn-toggle-split')
+    if (splitBtn) splitBtn.hidden = mode !== 'files'
+
+    const tabsRoot = $('fm-mode-tabs')
+    if (tabsRoot) {
+      for (const btn of tabsRoot.querySelectorAll('.fm-mode-tab')) {
+        const on = btn.dataset.mode === mode
+        btn.classList.toggle('active', on)
+        btn.setAttribute('aria-selected', String(on))
+      }
+    }
+
+    if (mode === 'ports' && window.FmPortsUI) window.FmPortsUI.activate()
+    else if (mode === 'agents' && window.FmAgentUI) window.FmAgentUI.activate()
+  }
+
+  const hostFacade = {
+    call, el, clear, bytes, when, Icons,
+    ok: msg => { bad(''); say(msg || '就绪') },
+    bad,
+    switchMode,
+    openInFiles: async targetPath => {
+      if (!targetPath) return
+      switchMode('files')
+      try {
+        await openPath(targetPath)
+      } catch (e) {
+        bad(e && e.message ? e.message : String(e))
+      }
+    },
+    addToStash: async paths => {
+      if (!Array.isArray(paths) || !paths.length) return
+      try {
+        await call('stash.add', { paths })
+        await refresh()
+        bad('')
+        say(`已加入暂存栏（${paths.length} 项）`)
+      } catch (e) {
+        bad(e && e.message ? e.message : String(e))
+      }
+    },
+    copyText: copyPlainText,
+    pickFolderDialog: pickFolderViaDialog,
+  }
+  window.FmHost = hostFacade
+  if (window.FmPortsUI && $('ports-pane')) window.FmPortsUI.init($('ports-pane'), hostFacade)
+  if (window.FmAgentUI && $('agents-pane')) window.FmAgentUI.init($('agents-pane'), hostFacade)
+  if ($('fm-mode-tabs')) {
+    for (const btn of $('fm-mode-tabs').querySelectorAll('.fm-mode-tab')) {
+      btn.onclick = () => switchMode(btn.dataset.mode)
+    }
+  }
+
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && lookOpen && ($('dirpick')?.hidden !== false)) {
       toggleLookPane(false)
