@@ -1,16 +1,25 @@
 # 文件管理
 
-把 FISH Dock 变成随手可用的文件工作台：左边逛目录、右边看内容，中间还能把常用文件先「暂存」起来，随时拖进别的程序。
+把 Atoll（原 FISH Dock）变成随手可用的本地工作台：支持 **目录浏览与多格式预览**、**左侧暂存中转站与子灵动岛**、**官方同款液态玻璃与壁纸构图外观**，以及 **本机端口可视化** 与 **多 Agent 会话产物 / JSON 清理 / 脚本汇总库**。
 
 ## 功能
 
 ### 目录浏览 + 预览
 
 - **目录浏览**：从磁盘根目录、用户目录、桌面 / 文档 / 下载逐层进入；支持把文件 / 文件夹直接拖进面板。
-- **预览**：Markdown 渲染、图片（PNG / JPEG / GIF / WebP / BMP / AVIF / ICO / SVG）、Office 文本抽取（docx 段落与标题、xlsx 多工作表、pptx 每页文字，原生解析 OOXML，不需要装 Office）、代码高亮行号、纯文本与二进制兜底。
-- **上下并列**：上半是文件夹浏览器（面包屑 + 列表 + 上一级 / 刷新 / 常用文件夹 / 固定），下半是预览；中间分隔条可拖动调高，高度会被记住。
+- **预览**：Markdown 渲染、图片（PNG / JPEG / GIF / WebP / BMP / AVIF / ICO / SVG）、Office 文本抽取（docx 段落与标题、xlsx 多工作表、pptx 每页文字，原生解析 OOXML，不需要装 Office）、ZIP 压缩包内容树、代码高亮行号、纯文本与二进制兜底；支持灯箱预览与元信息栏。
+- **灵活布局与现代 UI**：外层三栏（可折叠暂存栏 | 分隔条 | 浏览预览区），内层支持上下/左右双排布、多目录标签页、列表/网格视图、递归分类筛选与内联 SVG 图标。
 - **框选与拖入暂存**：在列表里拖出选框可批量选中（Ctrl / Shift 点选切换），选中项直接拖到左侧暂存区即批量加入；拖到一半拖出列表会自动从「框选」切到「搬运」。
-- **常用文件夹**：记住打开过的目录，浮层里快速跳转；可把目录「固定」到最上面。
+- **快速搜索与常用文件夹**：优先接入 Everything HTTP 秒搜（无则内置并发遍历）；记住打开过的目录并支持置顶固定。
+
+### 外观与液态玻璃
+
+- 与 Atoll 官方插件（`atoll.clash` / `atoll.magpie`）保持同一套外观配置体系：支持壁纸实时构图预览及分区域液态玻璃预设与精调（`main` / `overlay` / `control`）。
+
+### 本机端口与多 Agent 产物
+
+- **本机端口**：分类占比统计、进程分组/端口列表双视图、命令行与目录反查、`127.0.0.1` / `0.0.0.0` 暴露面标识及带保护锁的安全结束进程。
+- **Agent 产物**：本地免锁直读 Antigravity / Claude Code / Codex / DSH 会话日志，支持按会话或文件反查产物、三档分级无用 JSON 清理（进回收站）与一键归档标准 `SKILL.md` 脚本汇总库。
 
 ### 选择文件夹
 
@@ -54,9 +63,19 @@
 ## 开发
 
 ```bash
-# 本地暂存（模拟官方 tools/stage-development.mjs 的产出）
-node _stage_filemgr.mjs
+npm run build
 # 产物
-#   dist/filemgr.fish-plugin
-#   _stage/filemgr/   ← 可直接用 FISH Dock 的「从文件安装」装上验证
+#   dist/jassdingk.filemgr.atoll-plugin  ← 可直接用 Atoll「从文件安装」装上验证
+#   dist/filemgr/                        ← 开发加载目录
 ```
+
+## 参考项目与灵感来源
+
+本插件在 UI 架构、灵动岛暂存托盘、即时预览、本机端口可视化与多 Agent 会话产物分析的设计中，参考了以下开源项目与工具的思路（除 `sdk/` 目录按 MIT 保留宿主原版 SDK 外，其余前后端均为独立实现）：
+
+- **宿主与官方插件**：[Fish-under-sea/FISH-Dock](https://github.com/Fish-under-sea/FISH-Dock)（现 Atoll，原版 SDK 与窗口 Hook）、Atoll 官方插件 `atoll.clash` / `atoll.magpie`（液态玻璃与壁纸外观体系）、[voidtools Everything](https://www.voidtools.com/)（本地 HTTP 秒搜）
+- **文件管理 UI 与浏览**：[files-community/Files](https://github.com/files-community/Files)、[spacedriveapp/spacedrive](https://github.com/spacedriveapp/spacedrive)、[aleksey-hoffman/sigma-file-manager](https://github.com/aleksey-hoffman/sigma-file-manager)、[kimlimjustin/xplorer](https://github.com/kimlimjustin/xplorer)、[B3llo/the-filebrowser](https://github.com/B3llo/the-filebrowser)、[mickael-kerjean/filestash](https://github.com/mickael-kerjean/filestash)、[sxyazi/yazi](https://github.com/sxyazi/yazi)、[yorukot/superfile](https://github.com/yorukot/superfile)
+- **暂存托盘 / 灵动岛**：[TheBoredTeam/boring.notch](https://github.com/TheBoredTeam/boring.notch)、[kobaltgit/StashIt](https://github.com/kobaltgit/StashIt)、[iamzub/Holdem](https://github.com/iamzub/Holdem)、[Regncreative/Wedge](https://github.com/Regncreative/Wedge)、[hasnain7abbas/DigitalShelf](https://github.com/hasnain7abbas/DigitalShelf)
+- **即时预览（Quick Look）**：[QL-Win/QuickLook](https://github.com/QL-Win/QuickLook)、[Koimsurai/Arke](https://github.com/Koimsurai/Arke)
+- **本机端口可视化**：[mosyahi/mydevice](https://github.com/mosyahi/mydevice)、[wisher567/Portpal](https://github.com/wisher567/Portpal)、[alya-os/port-scanner](https://github.com/alya-os/port-scanner)、[edisonaugusthy/PortKiller](https://github.com/edisonaugusthy/PortKiller)、[Mapika/portview](https://github.com/Mapika/portview)
+- **Agent 会话产物分析**：[Yijia-Zhou/session-analyzer](https://github.com/Yijia-Zhou/session-analyzer)、[agsoft/claude-history-viewer](https://github.com/agsoft/claude-history-viewer)、[anaypaul/claude-session-visualizer](https://github.com/anaypaul/claude-session-visualizer)、[AkashAi7/What-Changed](https://github.com/AkashAi7/What-Changed)、[DamianEdwards/vsc-change-agent-watch](https://github.com/DamianEdwards/vsc-change-agent-watch)
