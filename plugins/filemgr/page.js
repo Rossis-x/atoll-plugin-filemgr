@@ -3705,10 +3705,39 @@
     glass: { preset: 'follow', main: { fill: 100, blur: 0 }, overlay: { fill: 100, blur: 0 }, control: { fill: 100, blur: 0 } },
   }
   applyLook()
+  // ── 文件暂存栏「子灵动岛」开关 ──────────────────────────────────────
+  function wireSubislandSwitch() {
+    const chk = $('chk-subisland')
+    if (!chk) return
+    const loadState = async () => {
+      try {
+        const r = await call('subisland.get')
+        if (r && typeof r.enabled === 'boolean') chk.checked = r.enabled
+      } catch { /* 保持默认勾选 */ }
+    }
+    chk.addEventListener('change', async () => {
+      const next = !!chk.checked
+      chk.disabled = true
+      try {
+        const r = await call('subisland.set', { enabled: next })
+        chk.checked = r && typeof r.enabled === 'boolean' ? r.enabled : next
+        bad('')
+        say(chk.checked ? '已开启子灵动岛（返回主岛顶部后显示）' : '已关闭子灵动岛')
+      } catch (e) {
+        chk.checked = !next
+        bad(e && e.message ? e.message : String(e))
+      } finally {
+        chk.disabled = false
+      }
+    })
+    void loadState()
+  }
+
   wireFmSplit()
   wireSplitter()
   wireBrowseSelect()
   wireSearch()
+  wireSubislandSwitch()
   drawSide()
   void loadLook()
   bootSafe(bootPreview)

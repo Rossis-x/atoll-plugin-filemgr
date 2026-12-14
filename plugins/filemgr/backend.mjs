@@ -143,6 +143,7 @@ const clampSide = value => {
 let recent = []
 let favorites = []
 let pinned = []
+let subislandEnabled = true
 
 function ok(value) { return { ok: true, ...value } }
 function fail(error) { return { ok: false, error: String((error && error.message) || error || '未知错误') } }
@@ -504,15 +505,16 @@ async function loadConfig() {
     if (Array.isArray(row.recent)) recent = row.recent.filter(r => typeof r === 'string').slice(0, MAX_RECENT)
     if (Array.isArray(row.favorites)) favorites = row.favorites.filter(f => f && typeof f.path === 'string').slice(0, MAX_FAVORITES)
     if (Array.isArray(row.pinned)) pinned = row.pinned.filter(f => f && typeof f.path === 'string').slice(0, MAX_PINNED)
-    return { roots: extraRoots, layout, sideW, recent, favorites, pinned, stash: row.stash }
-  } catch { return { roots: extraRoots, layout, sideW, recent, favorites, pinned, stash: undefined } }
+    if (typeof row.subisland === 'boolean') subislandEnabled = row.subisland
+    return { roots: extraRoots, layout, sideW, recent, favorites, pinned, subisland: subislandEnabled, stash: row.stash }
+  } catch { return { roots: extraRoots, layout, sideW, recent, favorites, pinned, subisland: subislandEnabled, stash: undefined } }
 }
 
 async function saveConfig() {
   try {
     const raw = await context.storage.read('config', 'prefs.json').catch(() => null)
     const prev = raw ? JSON.parse(raw) : {}
-    // 合并写入：旧的 roots/layout/sideW/recent/favorites/pinned 恒定覆盖，其他字段（如 stash）保留不变
+    // 合并写入：旧的 roots/layout/sideW/recent/favorites/pinned/subisland 恒定覆盖，其他字段（如 stash）保留不变
     await context.storage.write('config', 'prefs.json', JSON.stringify({
       ...prev,
       roots: extraRoots,
@@ -521,10 +523,11 @@ async function saveConfig() {
       recent,
       favorites,
       pinned,
+      subisland: subislandEnabled,
     })).catch(() => {})
   } catch {
     // JSON 解析失败时退化写入（丢弃损坏数据）
-    await context.storage.write('config', 'prefs.json', JSON.stringify({ roots: extraRoots, layout, sideW, recent, favorites, pinned })).catch(() => {})
+    await context.storage.write('config', 'prefs.json', JSON.stringify({ roots: extraRoots, layout, sideW, recent, favorites, pinned, subisland: subislandEnabled })).catch(() => {})
   }
 }
 
@@ -705,6 +708,17 @@ function awayOf(st) {
 
 async function syncDockState(ctx, opts) {
   opts = opts || {}
+  if (!subislandEnabled) {
+    if (hereTimer) { clearTimeout(hereTimer); hereTimer = null }
+    if (winHandle) {
+      const h = winHandle
+      winHandle = null; winMode = 'ball'
+      try { await ctx.windows.close(h) } catch (_) {}
+      try { await ctx.dock.release() } catch (_) {}
+      logWin('dock-state: closed ball (disabled)')
+    }
+    return
+  }
   if (syncBusy) { if (opts.state) pendingState = opts.state; return }
   syncBusy = true
   try {
@@ -797,6 +811,10 @@ createPlugin({
         await ctx.dock.onEvent(ev => {
           if (!ev) return
           if (ev.type === 'state') {
+            if (!subislandEnabled) {
+              if (hereTimer) { clearTimeout(hereTimer); hereTimer = null }
+              return
+            }
             // 2.3.6 宿主 state 事件：view/stowed/overFull/hidden 真正变化时立刻推送（已去重）。
             const st = { view: ev.view, stowed: !!ev.stowed, fullscreen: !!ev.overFull, hidden: !!ev.hidden }
             if (awayOf(st)) {
@@ -831,6 +849,7 @@ createPlugin({
           if (!ev || ev.phase !== 'drop' || !Array.isArray(ev.paths) || !ev.paths.length) return
           if (ev.scope !== 'dock' && ev.scope !== 'window') return
           try { await stash.add(ev.paths) } catch (_) {}
+          if (!subislandEnabled) return
           if (winMode !== 'bar') await morph(ctx, 'bar')
           else await syncReserve(ctx)
         })
@@ -1114,8 +1133,34 @@ createPlugin({
       return { ...row, paths }
     }),
 
+    // 子灵动岛开关（持久化到 prefs.json.subisland）
+    'subisland.get': guard(async () => ({ enabled: subislandEnabled })),
+    'subisland.set': guard(async params => {
+      const next = !!params.enabled
+      subislandEnabled = next
+      await saveConfig()
+      if (!next) {
+        if (hereTimer) { clearTimeout(hereTimer); hereTimer = null }
+        if (winHandle) {
+          const h = winHandle
+          winHandle = null; winMode = 'ball'
+          try { await context.windows.close(h) } catch (_) {}
+          try { await context.dock.release() } catch (_) {}
+        }
+        logWin('subisland disabled')
+      } else {
+        lastAwayKey = null
+        stableCount = 0
+        lastOpenErr = ''
+        logWin('subisland enabled')
+        void syncDockState(context, { immediate: true })
+      }
+      return { enabled: subislandEnabled }
+    }),
+
     // 页面按钮/点击小球 → 展开长条；收起 → 收回小球（同一窗口只改几何，不关不重开）。
     'stash.showBar': guard(async () => {
+      if (!subislandEnabled) return { shown: false, disabled: true }
       if (!winHandle) await openWindow(context)
       await morph(context, 'bar')
       return { shown: true }
