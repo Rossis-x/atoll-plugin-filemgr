@@ -556,10 +556,23 @@ const MORPH_MS = 200
 const BAR_MIN_H = 72
 const BAR_MAX_H = 320
 const BAR_MAX_W = 720
-// 球：36×36，右缘贴胶囊左缘（GAP_R=8）、垂直中心与胶囊中心对齐。
-// 实测胶囊 #island-row=(694.5,8,531,36) cy=26；球 top=8、h=36 → cy=26 对齐（offsetY:0）。
-const BALL_FRAME = { width: 36, height: 36,
-  anchor: 'dock-left', anchorBase: 'capsule', align: 'right-center', offsetX: -7, offsetY: 0 }
+// 球：36×36，右缘贴胶囊左缘（GAP=7）、垂直中心与胶囊纵轴中点对齐。
+const BALL_SIZE = 36
+const BALL_GAP = 7
+const BALL_FRAME = { width: BALL_SIZE, height: BALL_SIZE,
+  anchor: 'dock-left', anchorBase: 'capsule', align: 'right-center', offsetX: -BALL_GAP, offsetY: 0 }
+// 将宿主上报的物理像素胶囊矩形换算为逻辑像素的球左上角（兼容 100%/125%/150%/200% DPI），
+// 仅作冷唤醒尚未拿到胶囊时的临时落点缓存；一旦胶囊就绪即交还宿主声明式 anchorBase:'capsule'。
+function ballPosFromCapsule(cap, scale) {
+  const sf = Number(scale) > 0 ? Number(scale) : 1
+  const capX = cap.x / sf
+  const capY = cap.y / sf
+  const capH = cap.height / sf
+  return {
+    x: Math.round(capX - BALL_SIZE - BALL_GAP),
+    y: Math.round(capY + (capH - BALL_SIZE) / 2),
+  }
+}
 // 条：等宽胶囊（maxWidth 是内容增长上限），挂胶囊正下方居中，高随内容。
 function barFrame() {
   return { width: 'dock', maxWidth: BAR_MAX_W, height: barHeight,
@@ -584,10 +597,9 @@ async function openWindow(ctx, frameOverride) {
   // 拖入订阅跟着句柄走，**只订一次**：单窗多形态下句柄不变，切换形态不需要重订。
   try { await ctx.fileDrop.subscribe({ scope: 'window', handle }); logWin('window drop subscribe ok') }
   catch (e) { logWin('window drop subscribe err', e && e.message) }
-  // 首次位置校正：唤醒/冷启时主岛胶囊可能还没上报，宿主的 anchorBase:'capsule' 会先
-  // 把球摆到默认位。这里轮询等胶囊真正可用后**立即**校正一次（≤2s），之后不再跟随主岛长度。
-  // 冷启动时主岛胶囊还在滑入（x 会从 ~747 变到 694），所以不能"拿到一次就停"：
-  // 在 1.6s 内每 100ms 复核，位置有变化就再摆一次，最终停在稳定位置。
+  // 首次就绪校正：若唤醒时暂用了 lastBallPos（anchor:'screen'）兜底，等胶囊可用后立刻切回
+  // 宿主声明式 anchorBase:'capsule'，保持垂直中点与宽度动态自动跟随（不锁死绝对屏幕坐标）。
+  let usedFallback = !!(frameOverride && frameOverride.anchor === 'screen')
   let tries = 0
   const correct = async () => {
     if (winHandle !== handle || winMode !== 'ball') return
@@ -596,15 +608,13 @@ async function openWindow(ctx, frameOverride) {
     try { snap = await ctx.dock.rect() } catch (_) {}
     const cap = snap && snap.capsule
     if (cap) {
-      const sfs = snap && Number(snap.scale) > 0 ? Number(snap.scale) : 1
-      const pos = { x: Math.round((cap.x - 36 - 7) / sfs), y: Math.round((cap.y + Math.round((cap.height - 36) / 2)) / sfs) }
-      const changed = !lastBallPos || lastBallPos.x !== pos.x || lastBallPos.y !== pos.y
-      lastBallPos = pos                   // 记住，供下次唤醒直接用
-      if (changed || tries === 1) {
-        ctx.windows.update(handle, { anchor: 'screen', align: 'left-top', offsetX: pos.x, offsetY: pos.y, duration: 0 }).catch(() => {})
+      lastBallPos = ballPosFromCapsule(cap, snap && snap.scale)
+      if (usedFallback) {
+        usedFallback = false
+        ctx.windows.update(handle, { ...BALL_FRAME, duration: 0 }).catch(() => {})
       }
     }
-    if (tries * 100 < 1600) setTimeout(correct, 100)
+    if (usedFallback && tries * 100 < 1600) setTimeout(correct, 100)
   }
   setTimeout(correct, 100)
   return handle
@@ -691,12 +701,7 @@ async function syncDockState(ctx, opts) {
     }
     if (!st) return
     if (snap && snap.capsule) {
-      const sfs = Number(snap.scale) > 0 ? Number(snap.scale) : 1
-      const c = snap.capsule
-      lastBallPos = {
-        x: Math.round((c.x - 36 - 7) / sfs),
-        y: Math.round((c.y + Math.round((c.height - 36) / 2)) / sfs),
-      }
+      lastBallPos = ballPosFromCapsule(snap.capsule, snap.scale)
     }
     const away = awayOf(st)
     const key = away ? 'away' : 'here'
@@ -725,10 +730,10 @@ async function syncDockState(ctx, opts) {
     if (!winHandle) {
       if (!snap) { try { snap = await ctx.dock.rect() } catch (_) {} }
       const capsule = snap && snap.capsule
-      // 胶囊可用 → 声明式最准；胶囊为 null（stow 恢复后宿主暂不上报）→ 用上次算好的
-      // 绝对坐标 anchor:'screen' 一次摆准，绝不摆在主岛窗口左缘。
+      // 胶囊可用 → 直接走声明式 BALL_FRAME（anchorBase:'capsule'，垂直中点与宽度由宿主实时跟随）；
+      // 仅在胶囊暂为 null（stow 恢复瞬间）时用按 DPI 换算好的 lastBallPos 先兜底，胶囊到位后再切回声明式。
       let frame = null
-      if (lastBallPos) {
+      if (!capsule && lastBallPos) {
         frame = { anchor: 'screen', align: 'left-top', offsetX: lastBallPos.x, offsetY: lastBallPos.y }
       } else if (!capsule) {
         if (!waitCapsuleAt) waitCapsuleAt = Date.now()
