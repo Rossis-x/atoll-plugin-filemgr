@@ -280,6 +280,24 @@
       ['path', { d: 'M3.5 7A1.5 1.5 0 0 1 5 5.5h4l1.7 2H19a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5V7Z', ...S }],
       ['path', { d: 'm10.5 13 3.5-3.5m0 0h-2.5m2.5 0v2.5', ...S }],
     ],
+    play: [
+      ['polygon', { points: '7,5.5 19,12 7,18.5', fill: 'currentColor', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linejoin': 'round' }],
+    ],
+    edit: [
+      ['path', { d: 'M15.2 4.8a2.1 2.1 0 0 1 3 3L8.8 17.2 4.5 18.5l1.3-4.3 9.4-9.4Z', ...S }],
+    ],
+    upgrade: [
+      ['circle', { cx: 12, cy: 12, r: 8.5, ...S }],
+      ['path', { d: 'M12 15.5V8.5m0 0-3 3m3-3 3 3', ...S }],
+    ],
+    radar: [
+      ['circle', { cx: 12, cy: 12, r: 8.5, ...S }],
+      ['circle', { cx: 12, cy: 12, r: 4, ...S }],
+      ['path', { d: 'M12 12 18 6', ...S }],
+    ],
+    github: [
+      ['path', { d: 'M9 19c-4 1.2-4-2-5.5-2.5m11 5v-3.2a2.8 2.8 0 0 0-.8-2.2c2.7-.3 5.5-1.3 5.5-5.9a4.6 4.6 0 0 0-1.2-3.2 4.3 4.3 0 0 0-.1-3.2s-1-.3-3.3 1.2a11.3 11.3 0 0 0-6 0C6.3 3.5 5.3 3.8 5.3 3.8a4.3 4.3 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 10.2c0 4.6 2.8 5.6 5.5 5.9a2.8 2.8 0 0 0-.8 2.2v3.2', ...S }],
+    ],
     brand: [
       ['path', { d: 'M3.5 7A2 2 0 0 1 5.5 5h4.1l1.9 2.2H18.5a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7Z', fill: 'rgba(94,155,255,0.22)', stroke: 'var(--dock-accent,#5e9bff)', 'stroke-width': 1.7, 'stroke-linejoin': 'round' }],
       ['path', { d: 'M8 13h8M8 16h5', stroke: 'var(--dock-accent,#5e9bff)', 'stroke-width': 1.6, 'stroke-linecap': 'round' }],

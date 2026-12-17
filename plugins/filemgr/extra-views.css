@@ -306,6 +306,9 @@
 
 /* ---- 浅色主题适配 ---- */
 :root[data-dock-theme="light"] .fm-mode-tabs{background:rgba(0,0,0,.045)}
+:root[data-dock-theme="light"] .gh-subtabs{background:rgba(0,0,0,.045)}
+:root[data-dock-theme="light"] .gh-update-pill{color:#b45309;border-color:rgba(217,119,6,.45);background:rgba(245,158,11,.15)}
+:root[data-dock-theme="light"] .gh-accent-warn{color:#b45309}
 :root[data-dock-theme="light"] .ev-badge.ai{color:#6d28d9}
 :root[data-dock-theme="light"] .ev-badge.dev{color:#047857}
 :root[data-dock-theme="light"] .ev-badge.db{color:#b45309}
@@ -323,6 +326,7 @@
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) and (background: color-mix(in srgb, red, transparent)){
   html[data-fm-glass="1"] .ev-overview,
   html[data-fm-glass="1"] .port-proc-card,
+  html[data-fm-glass="1"] .gh-form-card,
   html[data-fm-glass="1"] .agent-preview,
   html[data-fm-glass="1"] .agent-list-box,
   html[data-fm-glass="1"] .lib-card,
@@ -332,7 +336,9 @@
     box-shadow:inset 0 1px 0 var(--hi);
   }
   html[data-fm-glass="1"] .fm-mode-tabs,
+  html[data-fm-glass="1"] .gh-subtabs,
   html[data-fm-glass="1"] .ev-search input,
+  html[data-fm-glass="1"] .gh-input,
   html[data-fm-glass="1"] .lib-dir-input,
   html[data-fm-glass="1"] .ev-select{
     background:color-mix(in srgb,var(--layer-1) var(--g-control-fill),transparent);
@@ -341,3 +347,117 @@
     border-color:var(--lg-control-line);
   }
 }
+
+/* ---- 端口页子视图切换 + GitHub 桌面软件管理 ---- */
+.gh-subbar{
+  flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  padding-bottom:2px;
+}
+.gh-subtabs{
+  display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:10px;
+  border:1px solid var(--dock-line);
+  background:color-mix(in srgb,var(--dock-control) 75%,transparent);
+}
+.gh-subtab{
+  display:inline-flex;align-items:center;gap:5px;
+  height:25px;min-height:25px;padding:0 10px;border-radius:8px;border:0;
+  background:transparent;color:var(--dock-muted);font-size:12px;font-weight:600;
+  cursor:pointer;white-space:nowrap;transition:background .14s,color .14s;
+}
+.gh-subtab:hover{color:var(--dock-text);filter:none}
+.gh-subtab.on{
+  color:var(--dock-text);
+  background:color-mix(in srgb,var(--dock-accent) 20%,var(--dock-card));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.12);
+}
+.gh-sub-count{
+  font-size:10.5px;padding:0 5px;border-radius:999px;font-variant-numeric:tabular-nums;
+  background:color-mix(in srgb,var(--dock-control) 85%,transparent);color:var(--dock-muted);
+}
+.gh-subtab.on .gh-sub-count{color:var(--dock-text)}
+.gh-sub-upd{
+  font-size:10px;font-weight:700;padding:0 6px;border-radius:999px;
+  background:rgba(245,158,11,.22);color:#fcd34d;border:1px solid rgba(245,158,11,.42);
+}
+.gh-sub-hint{font-size:11px;color:var(--dock-muted)}
+.gh-accent-warn{color:#fcd34d !important}
+
+.gh-app-card.has-update{
+  border-color:rgba(245,158,11,.42);
+}
+.gh-star-btn{
+  border:0;background:transparent;color:var(--dock-muted);cursor:pointer;
+  padding:2px;border-radius:6px;display:inline-flex;align-items:center;flex:none;
+}
+.gh-star-btn:hover{color:#f5b841;filter:none}
+.gh-star-btn.on{color:#f5b841}
+
+.gh-run-dot{
+  width:8px;height:8px;border-radius:50%;flex:none;display:inline-block;
+}
+.gh-run-dot.on{
+  background:#10b981;
+  box-shadow:0 0 0 3px rgba(16,185,129,.22);
+}
+.gh-run-dot.off{background:#64748b;opacity:.55}
+
+.ev-badge.mono{font-family:"Cascadia Mono",Consolas,monospace}
+
+.gh-update-pill{
+  display:inline-flex;align-items:center;gap:4px;
+  height:20px;min-height:20px;padding:0 7px;border-radius:6px;
+  font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;
+  border:1px solid rgba(245,158,11,.5);
+  background:rgba(245,158,11,.18);color:#fcd34d;
+  transition:filter .12s,background .12s;
+}
+.gh-update-pill:hover{filter:brightness(1.1);background:rgba(245,158,11,.26)}
+
+.gh-meta-row{
+  display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;
+}
+.gh-repo-link{
+  display:inline-flex;align-items:center;gap:4px;flex:none;
+  height:20px;min-height:20px;padding:0 6px;border-radius:6px;
+  border:1px solid var(--dock-line);
+  background:color-mix(in srgb,var(--dock-control) 65%,transparent);
+  color:var(--dock-muted);font-size:11px;font-family:"Cascadia Mono",Consolas,monospace;
+  cursor:pointer;
+}
+.gh-repo-link:hover{color:var(--dock-accent);border-color:color-mix(in srgb,var(--dock-accent) 45%,transparent);filter:none}
+.gh-path-text{flex:1 1 200px;min-width:0}
+.gh-time-hint{font-size:10.5px;color:var(--dock-muted);white-space:nowrap;flex:none}
+
+/* 内联新增/编辑表单 */
+.gh-form-card{
+  flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;
+  border:1px solid color-mix(in srgb,var(--dock-accent) 42%,var(--dock-line));
+  background:color-mix(in srgb,var(--dock-card) 72%,transparent);
+}
+.gh-form-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;
+}
+.gh-form-grid{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 10px;
+}
+.gh-field{
+  display:flex;flex-direction:column;gap:3px;min-width:0;
+}
+.gh-field-lbl{font-size:11px;color:var(--dock-muted);font-weight:600}
+.gh-input-row{display:flex;align-items:center;gap:5px;min-width:0}
+.gh-input{
+  flex:1 1 auto;min-width:0;height:26px;min-height:26px;padding:0 8px;border-radius:7px;
+  border:1px solid var(--dock-line);
+  background:color-mix(in srgb,var(--dock-control) 75%,transparent);
+  color:var(--dock-text);font-size:11.5px;outline:none;
+}
+.gh-input.mono{font-family:"Cascadia Mono",Consolas,monospace}
+.gh-input:focus{border-color:color-mix(in srgb,var(--dock-accent) 60%,transparent)}
+.gh-form-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  padding-top:2px;
+}
+.gh-check-lbl{
+  display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--dock-muted);cursor:pointer;
+}
+.gh-check-lbl input{margin:0;accent-color:var(--dock-accent)}

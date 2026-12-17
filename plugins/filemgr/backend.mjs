@@ -11,6 +11,11 @@ import { roots, tree, meta, text, office, rawChunk, kindOf, resolveSafe } from '
 import * as stash from './stash.mjs'
 import { readAppearance, savePatch, saveWallpaper } from './appearance-store.mjs'
 import { scanPorts, killPortProcess, openPortUrl } from './ports.mjs'
+import {
+  listGithubApps, discoverGithubApps, checkGithubAppUpdate,
+  saveGithubApp, removeGithubApp, toggleFavoriteGithubApp,
+  launchGithubApp, closeGithubApp, openGithubWebUrl,
+} from './github-apps.mjs'
 import { scanAgentOutputs, scanJsonCleanup, recycleJsonFiles } from './agent-sessions.mjs'
 import { listScriptsView, updateScriptMeta, archiveScripts, removeArchivedScript } from './script-library.mjs'
 
@@ -585,7 +590,7 @@ function barFrame() {
 // 小球态用 'window'（不登记规则）→ 主循环回到空闲，零开销。
 const HIT_FULL = { hitTest: 'opaque', hitRects: [[0, 0, 2400, 2000]] }
 const HIT_NONE = { hitTest: 'window' }
-const OPEN_OPTS = { key: 'stash', page: 'stash', title: '文件暂存', ...BALL_FRAME,
+const OPEN_OPTS = { key: 'stash', page: 'main', title: '文件暂存', ...BALL_FRAME,
   transparent: true, zOrder: 'above-dock', ...HIT_NONE }
 
 function logWin(...args) { console.error('[filemgr]', ...args) }
@@ -1143,6 +1148,17 @@ createPlugin({
     'ports.scan': guard(async params => scanPorts(params || {})),
     'ports.kill': guard(async params => killPortProcess(params && params.pid)),
     'ports.openUrl': guard(async params => openPortUrl(params && params.port)),
+
+    // ── GitHub 桌面端软件管理（版本更新检测 / 运行状态 / 启动 / 打开目录）───
+    'ghApps.list': guard(async params => listGithubApps(context.storage, params || {})),
+    'ghApps.discover': guard(async () => discoverGithubApps(context.storage)),
+    'ghApps.checkOne': guard(async params => checkGithubAppUpdate(context.storage, params && params.id)),
+    'ghApps.save': guard(async params => saveGithubApp(context.storage, params || {})),
+    'ghApps.remove': guard(async params => removeGithubApp(context.storage, params && params.id)),
+    'ghApps.toggleFavorite': guard(async params => toggleFavoriteGithubApp(context.storage, params && params.id)),
+    'ghApps.launch': guard(async params => launchGithubApp(context.storage, params && params.id)),
+    'ghApps.close': guard(async params => closeGithubApp(context.storage, params && params.id)),
+    'ghApps.openUrl': guard(async params => openGithubWebUrl(params && params.url)),
 
     // ── Agent 会话产物分类、无用 JSON 清理与跨 Harness 脚本汇总库 ─────────
     'agents.scan': guard(async params => scanAgentOutputs(params || {})),

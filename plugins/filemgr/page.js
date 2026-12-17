@@ -1,6 +1,7 @@
 // 文件预览插件页面。所有内容用 DOM API 渲染，不拼 HTML 字符串。
 (() => {
   'use strict'
+  if (window.__FM_SUBISLAND__) return
 
   const $ = id => document.getElementById(id)
   const bridge = () => window.Atoll || window.FishDock
@@ -3543,6 +3544,8 @@
   let activeMode = 'files'
 
   async function pickFolderViaDialog(initial, title) {
+    setHold(true)
+    reportHeight()
     try {
       const start = await call('preview.pickFolder', { path: initial || '', title: title || '选择文件夹' })
       if (!start || !start.pending) return null
@@ -3553,6 +3556,30 @@
       }
     } catch (e) {
       bad(e && e.message ? e.message : String(e))
+    } finally {
+      setHold(false)
+    }
+    return null
+  }
+
+  async function pickFileViaDialog(title) {
+    setHold(true)
+    reportHeight()
+    try {
+      const start = await call('stash.pickFiles', { title: title || '选择可执行文件' })
+      if (!start || !start.pending) return null
+      for (let i = 0; i < 180; i++) {
+        await new Promise(r => setTimeout(r, 500))
+        const res = await call('stash.pickResult', {})
+        if (!res.pending) {
+          if (res.cancelled || !Array.isArray(res.paths) || !res.paths.length) return null
+          return res.paths[0]
+        }
+      }
+    } catch (e) {
+      bad(e && e.message ? e.message : String(e))
+    } finally {
+      setHold(false)
     }
     return null
   }
@@ -3637,6 +3664,7 @@
     },
     copyText: copyPlainText,
     pickFolderDialog: pickFolderViaDialog,
+    pickFileDialog: pickFileViaDialog,
   }
   window.FmHost = hostFacade
   if (window.FmPortsUI && $('ports-pane')) window.FmPortsUI.init($('ports-pane'), hostFacade)

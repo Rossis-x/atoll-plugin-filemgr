@@ -223,13 +223,18 @@ function classifyPort(port, proc) {
   return { cat: 'other', label: '其他服务' }
 }
 
-export function checkProtection(pid, proc) {
+export function checkProtection(pid, proc, opts = {}) {
   if (pid <= 4) return { protected: true, protectReason: 'Windows 内核关键进程' }
   if (pid === process.pid) return { protected: true, protectReason: '当前文件管理插件自身进程' }
   if (pid === process.ppid) return { protected: true, protectReason: '父宿主进程（Atoll）' }
   const lower = String(proc?.name || '').toLowerCase()
   if (SYSTEM_PROC_NAMES.has(lower)) return { protected: true, protectReason: `Windows 系统进程 (${proc.name})` }
-  if (PROTECTED_APP_NAMES.has(lower)) return { protected: true, protectReason: PROTECTED_APP_NAMES.get(lower) }
+  if (lower === 'atoll.exe' || lower === 'dsh-fish.exe') return { protected: true, protectReason: 'Atoll 宿主进程（请使用主岛/托盘退出功能）' }
+  if (lower === 'mihomo.exe') return { protected: true, protectReason: 'Clash 代理内核进程' }
+  if (lower === 'everything.exe') return { protected: true, protectReason: 'Everything 索引服务' }
+  if (!opts.allowUserDesktopApps && PROTECTED_APP_NAMES.has(lower)) {
+    return { protected: true, protectReason: PROTECTED_APP_NAMES.get(lower) }
+  }
   if (/^magpie(?:[-._]|$)/i.test(lower)) return { protected: true, protectReason: 'Magpie 模型网关进程（防误断模型链）' }
   const cmd = String(proc?.cmdLine || '')
   if (/atoll\.magpie/i.test(cmd)) return { protected: true, protectReason: 'Atoll Magpie 模型网关（防误断模型链）' }

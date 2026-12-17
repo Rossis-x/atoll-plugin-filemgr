@@ -4,6 +4,7 @@
 //     并在外观切换与拖动滑条预览期间实时广播 `plugin:theme-changed` → `atoll:theme`。
 //   - 绝不读取宿主磁盘配置或硬编码本地透明参数。
 ;(function () {
+  if (document.body && document.body.dataset && document.body.dataset.fmDual === '1' && !window.__FM_SUBISLAND__) return
   const $ = s => document.querySelector(s)
   const FD = window.Atoll || window.FishDock
   const call = (m, p) => (FD && typeof FD.call === 'function') ? FD.call(m, p) : Promise.reject(new Error('no bridge'))

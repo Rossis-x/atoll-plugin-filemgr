@@ -67,7 +67,7 @@ function stage(out) {
     schema: 1,
     id: PLUGIN.id,
     name: PLUGIN.name,
-    version: '1.4.1',
+    version: '1.5.0',
     hostApi: 1,
     platforms: ['windows-x86_64'],
     storage: { directory: PLUGIN.directory, dataSchema: 1 },
@@ -75,7 +75,6 @@ function stage(out) {
     capabilities: PLUGIN.capabilities,
     pages: [
       { id: 'main', title: PLUGIN.name, entry: `plugins/${PLUGIN.key}/page.html` },
-      { id: 'stash', title: '文件暂存', entry: `plugins/${PLUGIN.key}/panel.html` },
     ],
     files: manifestFiles,
   }

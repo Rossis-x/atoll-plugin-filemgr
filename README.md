@@ -31,7 +31,7 @@
 ### 本机端口与多 Agent 产物（1.4.0 起）
 
 - **顶栏三标签切换**：`文件浏览` | `本机端口` | `Agent 产物`，共享外观皮肤、右侧内置预览区与左侧暂存栏。
-- **本机端口可视化**：顶部纯 SVG 分类占比条（自动识别 Atoll / Magpie / Clash / Ollama / ComfyUI / Web Dev 等端口），支持「进程分组 ↔ 端口列表」切换、命令行与目录反查、区分 `127.0.0.1` 与 `0.0.0.0` 暴露面，以及带关键进程防误杀锁的安全结束进程。
+- **本机端口可视化与 GitHub 桌面软件管理（1.5.0 扩展）**：端口子视图提供纯 SVG 分类占比条、进程分组/端口列表切换、暴露面标识与安全结束进程；同页新增 **GitHub 桌面软件** 子视图，自动发现本机从 GitHub 部署的桌面端软件（如 Atoll / Prismux / Argus / Rayburst / BatteryHub / Pinokio / UniGetUI 等），实时检测运行状态与本地 PE 版本号，采用免 API 限流的 Release 重定向 + Atom 源对比最新版本，并支持自选启动、安全关闭客户端、在文件页打开目录与自定义增删编辑。
 - **多 Agent 会话产物管理**：本地免锁直读 **Antigravity / Claude Code / Codex / DSH** 四家会话日志，支持按会话查看、按分类与文件视角反查、三档分级 **无用 JSON 清理**（强制保护核心配置文件，清理一律进入 Windows 回收站可还原），以及 **有用脚本汇总库**（跨会话提取用途摘要与参数提示，一键归档生成 `SKILL.md` + `INDEX.md` + `manifest.json` 供各 Agent Harness 直接复用）。
 
 ## 选择文件夹
@@ -99,15 +99,15 @@ npm run build
 
 ## 说明
 
-- 只读取路径白名单内的文件，路径解析后必须落在允许的根目录之下；UNC 路径一律拒绝。
-- 「打开文件夹」、文件回收站清理等操作会按需短暂启动系统 PowerShell 子进程（`pick-folder.ps1` / `pick-files.ps1` / `clip.ps1` / `recycle.ps1`）；其余操作不启动无关子进程。
+- 只读取路径白名单内的文件，路径解析后必须落在允许的根目录之下；文件浏览与 GitHub 桌面软件配置均严格拒绝 UNC 网络路径，且客户端启动仅允许本机 `.exe` / `.lnk`。
+- 按需启动子进程范围：原生文件/文件夹选择框（`pick-folder.ps1` / `pick-files.ps1`）、剪贴板与回收站（`clip.ps1` / `recycle.ps1`）、本机端口与进程采集（`netstat` / `powershell`），以及用户明确确认后的结束进程与桌面客户端启动/关闭（统一拦截 Windows 系统进程、Atoll 宿主、Magpie 与 Mihomo 网关）。
 - 页面运行在宿主沙箱里（`default-src 'none'`），零外部 CDN 依赖；PDF 与音视频不做内联播放，会提示用系统程序打开。
-- 不发起外部网络请求（搜索仅访问本机 `127.0.0.1` 的 Everything HTTP 服务）。
+- 网络访问边界：本地搜索仅访问 `127.0.0.1` 的 Everything HTTP 服务；仅当用户在「GitHub 桌面软件」页主动触发「检查更新」时，由后端只读访问 `github.com` / `api.github.com` 获取公开 Release 信息（零令牌、绝不读取推送密钥）。
 - 大文件保护：单次文本预览上限 800 KB、目录条目上限 2000 条、Office 文件上限 200 MB，超限会截断并给出提示，不会把插件进程撑死。
 
 ## 存储
 
-偏好（布局、最近打开、额外根目录、暂存条目与分组、固定目录、外观壁纸与液态玻璃配置、脚本库设置）保存在插件命名空间的 `config/` 目录下。
+偏好（布局、最近打开、额外根目录、暂存条目与分组、固定目录、外观壁纸与液态玻璃配置、脚本库设置、GitHub 桌面软件列表）保存在插件命名空间的 `config/` 目录下。
 
 ## 目录结构
 
@@ -216,7 +216,7 @@ bin/
 | --- | --- |
 | [QL-Win/QuickLook](https://github.com/QL-Win/QuickLook) / [Koimsurai/Arke](https://github.com/Koimsurai/Arke) | 空格大屏/灯箱预览、统一顶部元信息栏（大小 / 时间 / 外部打开 / 定位目录）、ZIP 压缩包内容树与代码结构化查看 |
 
-### 本机占用端口可视化
+### 本机占用端口可视化与 GitHub 桌面软件管理
 
 | 项目 | 参考模块 / 借鉴点 |
 | --- | --- |
@@ -225,6 +225,8 @@ bin/
 | [alya-os/port-scanner](https://github.com/alya-os/port-scanner) | 反查进程完整命令行与所属项目目录，区分同名 `node.exe` / `python.exe` |
 | [edisonaugusthy/PortKiller](https://github.com/edisonaugusthy/PortKiller) | 按进程/项目聚合视图，高亮区分 `127.0.0.1` 本地监听与 `0.0.0.0` 对外暴露 |
 | [Mapika/portview](https://github.com/Mapika/portview) | 高可读性端口筛选视图与二次确认安全结束进程 |
+| [JadnK/CodeDeck](https://github.com/JadnK/CodeDeck) | 桌面端项目卡片排版（收藏置顶、路径元数据、快捷操作）与 Windows 独立进程拉起模式 |
+| [ImranR98/Obtainium](https://github.com/ImranR98/Obtainium) | GitHub Release 版本追踪、预发布版过滤、SemVer 对比与免 API 限流回退机制 |
 
 ### 多 Agent 会话产物与文件追踪
 

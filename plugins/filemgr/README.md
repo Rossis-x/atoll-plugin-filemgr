@@ -18,7 +18,7 @@
 
 ### 本机端口与多 Agent 产物
 
-- **本机端口**：分类占比统计、进程分组/端口列表双视图、命令行与目录反查、`127.0.0.1` / `0.0.0.0` 暴露面标识及带保护锁的安全结束进程。
+- **本机端口与 GitHub 桌面软件**：端口分类占比统计、进程分组/端口列表双视图、命令行与目录反查、安全结束进程；同页内置 **GitHub 桌面端软件管理**（自动扫描本机已装的 GitHub 桌面端软件、实时运行状态检测、免 API 限流的 Release 新版本检测、自选启动与目录打开）。
 - **Agent 产物**：本地免锁直读 Antigravity / Claude Code / Codex / DSH 会话日志，支持按会话或文件反查产物、三档分级无用 JSON 清理（进回收站）与一键归档标准 `SKILL.md` 脚本汇总库。
 
 ### 选择文件夹
@@ -51,14 +51,14 @@
 
 ## 说明
 
-- 只读取路径白名单内的文件，路径解析后必须落在允许的根目录之下；UNC 路径一律拒绝。
-- 「打开文件夹」在支持 `fish:hold` 的宿主上会短暂启动系统 PowerShell 调起 Windows 原生文件夹对话框（`pick-folder.ps1`），用于拿到用户亲手选择的路径；不加 `fish:hold` 的宿主上不会启动子进程，走内置选择器。除此之外不启动任何子进程。
-- 页面运行在宿主沙箱里（`default-src 'none'`），PDF 与音视频不做内联播放，会提示用系统程序打开。
-- 不发起网络请求。
+- 只读取路径白名单内的文件，路径解析后必须落在允许的根目录之下；文件浏览与 GitHub 桌面软件配置均严格拒绝 UNC 网络路径，且桌面软件启动仅允许本机 `.exe` / `.lnk`。
+- 按需启动子进程范围：原生文件/文件夹选择框（`pick-folder.ps1` / `pick-files.ps1`）、剪贴板与回收站操作（`clip.ps1` / `recycle.ps1`）、本机端口与进程采集（`netstat` / `powershell`）、以及用户明确点击确认后的进程结束或桌面客户端启动/关闭（统一拦截 Windows 核心系统进程、Atoll 宿主、Magpie 与 Mihomo 网关）。
+- 页面运行在宿主沙箱里（`default-src 'none'`），零外部 CDN 依赖；PDF 与音视频不做内联播放，会提示用系统程序打开。
+- 网络访问边界：文件搜索仅访问本机 `127.0.0.1` 的 Everything HTTP 服务；仅当用户在「GitHub 桌面软件」页面主动点击「检查更新」时，由后端只读访问 `github.com` / `api.github.com` 拉取公开 Release 标签（免令牌、不读取任何推送密钥）。
 
 ## 存储
 
-偏好（布局、最近打开、额外根目录、暂存分组）保存在插件命名空间的 `config/prefs.json`。
+偏好与数据（布局、最近打开、额外根目录、暂存分组、外观设置、脚本库设置、GitHub 桌面软件列表）保存在插件命名空间的 `config/` 目录下。
 
 ## 开发
 
@@ -77,5 +77,5 @@ npm run build
 - **文件管理 UI 与浏览**：[files-community/Files](https://github.com/files-community/Files)、[spacedriveapp/spacedrive](https://github.com/spacedriveapp/spacedrive)、[aleksey-hoffman/sigma-file-manager](https://github.com/aleksey-hoffman/sigma-file-manager)、[kimlimjustin/xplorer](https://github.com/kimlimjustin/xplorer)、[B3llo/the-filebrowser](https://github.com/B3llo/the-filebrowser)、[mickael-kerjean/filestash](https://github.com/mickael-kerjean/filestash)、[sxyazi/yazi](https://github.com/sxyazi/yazi)、[yorukot/superfile](https://github.com/yorukot/superfile)
 - **暂存托盘 / 灵动岛**：[TheBoredTeam/boring.notch](https://github.com/TheBoredTeam/boring.notch)、[kobaltgit/StashIt](https://github.com/kobaltgit/StashIt)、[iamzub/Holdem](https://github.com/iamzub/Holdem)、[Regncreative/Wedge](https://github.com/Regncreative/Wedge)、[hasnain7abbas/DigitalShelf](https://github.com/hasnain7abbas/DigitalShelf)
 - **即时预览（Quick Look）**：[QL-Win/QuickLook](https://github.com/QL-Win/QuickLook)、[Koimsurai/Arke](https://github.com/Koimsurai/Arke)
-- **本机端口可视化**：[mosyahi/mydevice](https://github.com/mosyahi/mydevice)、[wisher567/Portpal](https://github.com/wisher567/Portpal)、[alya-os/port-scanner](https://github.com/alya-os/port-scanner)、[edisonaugusthy/PortKiller](https://github.com/edisonaugusthy/PortKiller)、[Mapika/portview](https://github.com/Mapika/portview)
+- **本机端口可视化与 GitHub 软件启动管理**：[mosyahi/mydevice](https://github.com/mosyahi/mydevice)、[wisher567/Portpal](https://github.com/wisher567/Portpal)、[alya-os/port-scanner](https://github.com/alya-os/port-scanner)、[edisonaugusthy/PortKiller](https://github.com/edisonaugusthy/PortKiller)、[Mapika/portview](https://github.com/Mapika/portview)、[JadnK/CodeDeck](https://github.com/JadnK/CodeDeck)、[ImranR98/Obtainium](https://github.com/ImranR98/Obtainium)
 - **Agent 会话产物分析**：[Yijia-Zhou/session-analyzer](https://github.com/Yijia-Zhou/session-analyzer)、[agsoft/claude-history-viewer](https://github.com/agsoft/claude-history-viewer)、[anaypaul/claude-session-visualizer](https://github.com/anaypaul/claude-session-visualizer)、[AkashAi7/What-Changed](https://github.com/AkashAi7/What-Changed)、[DamianEdwards/vsc-change-agent-watch](https://github.com/DamianEdwards/vsc-change-agent-watch)
