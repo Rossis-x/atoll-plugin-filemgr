@@ -1,19 +1,20 @@
-// 文件暂存的「岛子面板」页：单窗口多形态（球↔条）。窗口几何由宿主补间，
-// 这里让 #pill 铺满窗口并按当前宽度连续改圆角 —— 视觉上小球平滑长成长条，
-// 外观实时同步主岛的透明/液态玻璃配置（优先消费宿主桥 theme，外部窗口由后端 dock.look 补齐）。
+// 文件暂存的「子灵动岛」外部窗口页：单窗口多形态（球↔条）。
+// 窗口几何由宿主补间；外观严格通过 Atoll 官方 `window.Atoll.theme` Hook（atoll:theme）实时跟随主岛：
+//   - Atoll 3.0.2+ 首次就绪即下发只读主题快照（mode / dockMode / colors / appearance / islandTopLook / islandLook），
+//     并在外观切换与拖动滑条预览期间实时广播 `plugin:theme-changed` → `atoll:theme`。
+//   - 绝不读取宿主磁盘配置或硬编码本地透明参数。
 ;(function () {
   const $ = s => document.querySelector(s)
   const FD = window.Atoll || window.FishDock
+  const call = (m, p) => (FD && typeof FD.call === 'function') ? FD.call(m, p) : Promise.reject(new Error('no bridge'))
+
+  // ---- 官方 Atoll.theme Hook 外观跟随 -----------------------------------------
+  // bridge.js 收到 atoll:theme 时已自动向 :root 写入 data-dock-theme / data-dock-mode / data-dock-glass
+  // 以及 --dock-bg / --dock-text / --dock-muted / --dock-accent / --dock-line / --dock-glass-* 变量；
+  // 此处通过 onChange Hook 精确同步主岛胶囊参数（islandTopLook / islandLook）与玻璃折光/边框细节。
   if (FD && FD.theme && typeof FD.theme.follow === 'function') {
     try { FD.theme.follow(true) } catch (_) {}
   }
-  const call = (m, p) => (FD && typeof FD.call === 'function') ? FD.call(m, p) : Promise.reject(new Error('no bridge'))
-
-  // ---- 动态跟随主岛外观（不写死本地透明/颜色参数）----------------------------
-  const lightMql = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: light)') : null
-  let bridgeTheme = null
-  let hostLook = null
-  let lastLookSig = ''
 
   const clampNum = (v, lo, hi, fb) => {
     const n = Number(v)
@@ -38,103 +39,91 @@
     return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${Number(a.toFixed(3))})`
   }
 
-  function applyHostAppearance() {
-    const docEl = document.documentElement
-    const st = docEl.style
-    const sysLight = !!(lightMql && lightMql.matches)
+  function clearPillOverrides(st) {
+    for (const k of ['--pill-bg', '--pill-border', '--pill-blur', '--pill-shadow', '--pill-ctrl-bg', '--pill-ctrl-border', '--pill-ctrl-blur']) {
+      st.removeProperty(k)
+    }
+  }
 
-    // 1. 解析模式：优先宿主桥下发，其次宿主 config.json 的 dockLook
-    const dl = hostLook && hostLook.dockLook
-    const rawMode = (bridgeTheme && bridgeTheme.dockMode) || (dl && dl.mode) || (bridgeTheme && bridgeTheme.mode) || 'auto'
-    const isLight = rawMode === 'light' || ((rawMode === 'auto' || rawMode === 'glass') && (bridgeTheme ? bridgeTheme.mode === 'light' : sysLight))
-    const isGlass = rawMode === 'glass' || !!(bridgeTheme && bridgeTheme.appearance && bridgeTheme.appearance.glass && bridgeTheme.appearance.glass.enabled)
+  function applyTheme(theme) {
+    const st = document.documentElement.style
+    clearPillOverrides(st)
+    if (!theme || typeof theme !== 'object') return
 
-    docEl.dataset.dockTheme = isLight ? 'light' : 'dark'
-    docEl.dataset.dockMode = rawMode
-    docEl.dataset.dockGlass = isGlass ? '1' : '0'
-
-    // 2. 颜色：优先宿主桥 / dockLook 配置，仅在未指定时按深浅模式兜底
-    const colors = (bridgeTheme && bridgeTheme.colors) || {}
-    const textCol = (dl && dl.textColor) || colors['--dock-text'] || (isLight ? '#1b1d22' : '#e8eaf0')
-    const mutedCol = (dl && dl.mutedColor) || colors['--dock-muted'] || (isLight ? '#5c6472' : '#9aa0ab')
-    const accentCol = (dl && dl.accent) || colors['--dock-accent'] || (isLight ? '#005fb8' : '#6ea8e8')
-    st.setProperty('--dock-text', textCol)
-    st.setProperty('--dock-muted', mutedCol)
-    st.setProperty('--dock-accent', accentCol)
-
-    // 3. 主岛胶囊自定义外观（若主岛单独设了 islandTopLook / islandLook 则优先读取）
+    const colors = (theme.colors && typeof theme.colors === 'object') ? theme.colors : {}
+    const app = (theme.appearance && typeof theme.appearance === 'object') ? theme.appearance : null
+    const isLight = theme.mode === 'light'
     const modeKey = isLight ? 'light' : 'dark'
-    const customIsland = hostLook && ((hostLook.display === 'island' ? hostLook.islandTopLook : hostLook.islandLook) || hostLook.islandTopLook || hostLook.islandLook)
-    const mine = customIsland && customIsland[modeKey] && typeof customIsland[modeKey] === 'object' ? customIsland[modeKey] : null
+    const glass = app && app.glass && typeof app.glass === 'object' ? app.glass : null
+    const isGlass = !!(glass && glass.enabled) || theme.dockMode === 'glass'
 
-    // 4. 基底色、透明度、模糊度完全按主岛配置计算
-    const g = (bridgeTheme && bridgeTheme.appearance && bridgeTheme.appearance.glass) || (dl && dl.glass) || null
-    const baseRgb = parseRgb(mine && mine.bg) || parseRgb(colors['--dock-bg']) || (isLight ? [246, 247, 250] : [20, 22, 28])
-    const ctrlRgb = parseRgb(colors['--dock-control']) || (isLight ? [232, 236, 244] : [42, 46, 62])
+    // Atoll 3.0.2+ 在 appearance 下透传只读胶囊自定义外观：islandTopLook（顶部灵动岛）优先，其次 islandLook
+    const customCapsules = (app && (app.islandTopLook || app.islandLook)) || null
+    const mine = customCapsules && typeof customCapsules === 'object' && customCapsules[modeKey] && typeof customCapsules[modeKey] === 'object'
+      ? customCapsules[modeKey]
+      : null
 
-    let surfAlpha = 0.94
-    let surfBlur = 0
-    let ctrlAlpha = isLight ? 0.08 : 0.12
-    let ctrlBlur = 0
-
-    if (mine && mine.bare) {
-      surfAlpha = 0
-      surfBlur = 0
-    } else if (isGlass) {
-      const opPct = mine && mine.alpha !== undefined ? clampNum(mine.alpha, 0, 100, 50) : clampNum(g && g.surfaceOp, 0, 100, 50)
-      surfAlpha = opPct / 100
-      surfBlur = mine && mine.blur !== undefined ? clampNum(mine.blur, 0, 40, 12) : clampNum(g && g.surfaceBlur, 0, 40, 12)
-      ctrlAlpha = clampNum(g && g.controlOp, 0, 100, 32) / 100
-      ctrlBlur = clampNum(g && g.controlBlur, 0, 40, 8)
-    } else if (mine && mine.alpha !== undefined) {
-      surfAlpha = clampNum(mine.alpha, 0, 100, 94) / 100
-      surfBlur = clampNum(mine.blur, 0, 40, 0)
+    // 控件层：玻璃态用宿主 --dock-glass-control 与精确模糊变量（blur=0 时为 none，遵守 §2.3 约束 1）
+    if (isGlass) {
+      const cBlur = clampNum(glass && glass.controlBlur, 0, 40, 0)
+      st.setProperty('--pill-ctrl-blur', cBlur > 0 ? `blur(${cBlur}px) saturate(150%)` : 'none')
+    } else {
+      st.setProperty('--pill-ctrl-blur', 'none')
     }
 
-    const borderCol = isGlass
-      ? (isLight ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.16)')
-      : (colors['--dock-line'] || (isLight ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.10)'))
-    const ctrlBorder = isGlass
-      ? (isLight ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.14)')
-      : 'transparent'
-    const shadow = isGlass
-      ? (isLight ? 'inset 0 1px 0 rgba(255, 255, 255, 0.55)' : 'inset 0 1px 0 rgba(255, 255, 255, 0.18)')
-      : 'none'
-    const hoverAlpha = Math.min(1, ctrlAlpha + 0.12)
+    // 表面层：若主岛胶囊存在自定义设置（bare / bg / op / blur / edge），则精确映射；
+    // 否则完全交由宿主 --dock-bg / --dock-glass-surface 及实时滑条模糊变量驱动。
+    if (mine) {
+      if (mine.bare === true) {
+        st.setProperty('--pill-bg', 'transparent')
+        st.setProperty('--pill-border', 'transparent')
+        st.setProperty('--pill-blur', 'none')
+        st.setProperty('--pill-shadow', 'none')
+        return
+      }
+      const baseRgb = parseRgb(mine.bg) || parseRgb(colors['--dock-bg']) || (isLight ? [243, 243, 243] : [20, 22, 28])
+      const opPct = mine.op !== undefined ? clampNum(mine.op, 0, 100, isGlass ? clampNum(glass && glass.surfaceOp, 0, 100, 32) : 94) : (isGlass ? clampNum(glass && glass.surfaceOp, 0, 100, 32) : 94)
+      const blurPx = mine.blur !== undefined ? clampNum(mine.blur, 0, 60, isGlass ? clampNum(glass && glass.surfaceBlur, 0, 32, 0) : 0) : (isGlass ? clampNum(glass && glass.surfaceBlur, 0, 32, 0) : 0)
+      st.setProperty('--pill-bg', opPct <= 0 ? 'transparent' : rgba(baseRgb, opPct / 100))
+      st.setProperty('--pill-blur', blurPx > 0 ? `blur(${blurPx}px) saturate(180%) brightness(1.06)` : 'none')
+      if (mine.edge === 'none') {
+        st.setProperty('--pill-border', 'transparent')
+        st.setProperty('--pill-shadow', 'none')
+      } else if (mine.edge === 'ring') {
+        const accent = colors['--dock-accent'] || (isLight ? '#005fb8' : '#5e9bff')
+        st.setProperty('--pill-border', accent)
+        st.setProperty('--pill-shadow', `0 0 0 1px ${accent}`)
+      }
+      return
+    }
 
-    st.setProperty('--pill-bg', surfAlpha <= 0 ? 'transparent' : rgba(baseRgb, surfAlpha))
-    st.setProperty('--pill-border', (mine && mine.bare) ? 'transparent' : borderCol)
-    st.setProperty('--pill-blur', surfBlur > 0 ? `blur(${surfBlur}px) saturate(1.45)` : 'none')
-    st.setProperty('--pill-shadow', shadow)
-    st.setProperty('--pill-ctrl-bg', rgba(ctrlRgb, ctrlAlpha))
-    st.setProperty('--pill-ctrl-hover', rgba(ctrlRgb, hoverAlpha))
-    st.setProperty('--pill-ctrl-border', ctrlBorder)
-    st.setProperty('--pill-ctrl-blur', ctrlBlur > 0 ? `blur(${ctrlBlur}px) saturate(1.35)` : 'none')
+    if (isGlass) {
+      const sOp = clampNum(glass && glass.surfaceOp, 0, 100, 32)
+      const sBlur = clampNum(glass && glass.surfaceBlur, 0, 32, 0)
+      // 遵守 liquid-glass-hooks.md §2.3：blur=0 时严禁残留写死模糊；op=0 全透时保留高光边框与柔光
+      st.setProperty('--pill-bg', sOp <= 0 ? 'transparent' : (colors['--dock-glass-surface'] || rgba(isLight ? [246, 247, 250] : [24, 26, 36], sOp / 100)))
+      st.setProperty('--pill-blur', sBlur > 0 ? `blur(${sBlur}px) saturate(180%) brightness(1.06)` : 'none')
+      if (app && app.glassTinted && colors['--dock-accent']) {
+        const accRgb = parseRgb(colors['--dock-accent'])
+        if (accRgb) {
+          st.setProperty('--pill-border', rgba(accRgb, isLight ? 0.34 : 0.28))
+        }
+      }
+    } else {
+      st.setProperty('--pill-blur', 'none')
+      st.setProperty('--pill-shadow', 'none')
+    }
   }
 
-  async function syncHostLook() {
-    try {
-      const r = await call('appearance.hostLook', {})
-      if (!r || !r.ok) return
-      const sig = JSON.stringify([r.mtime, r.display, r.dockLook, r.islandTopLook, r.islandLook])
-      if (sig === lastLookSig) return
-      lastLookSig = sig
-      hostLook = r
-      applyHostAppearance()
-    } catch (_) {}
-  }
-
+  let offTheme = null
   if (FD && FD.theme && typeof FD.theme.onChange === 'function') {
     try {
-      FD.theme.onChange(t => {
-        bridgeTheme = t
-        applyHostAppearance()
-      })
+      offTheme = FD.theme.onChange(applyTheme)
     } catch (_) {}
   }
-  if (lightMql && typeof lightMql.addEventListener === 'function') {
-    lightMql.addEventListener('change', () => applyHostAppearance())
-  }
+  window.addEventListener('pagehide', () => {
+    if (typeof offTheme === 'function') { try { offTheme() } catch (_) {} offTheme = null }
+  }, { once: true })
 
   // ---- 暂存内容与球↔条交互 --------------------------------------------------
   const ICON = it => {
@@ -166,12 +155,7 @@
   }
 
   async function refresh() {
-    await Promise.all([
-      (async () => {
-        try { const r = await call('stash.list', {}); items = (r && r.items) || [] } catch (_) { items = [] }
-      })(),
-      syncHostLook(),
-    ])
+    try { const r = await call('stash.list', {}); items = (r && r.items) || [] } catch (_) { items = [] }
     paint(); measure()
   }
 

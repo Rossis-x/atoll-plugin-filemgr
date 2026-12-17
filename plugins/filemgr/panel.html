@@ -10,50 +10,74 @@
   *{ box-sizing:border-box; }
   html,body{ margin:0; height:100%; background:transparent; overflow:hidden;
     font:500 12px/1.3 ui-sans-serif,system-ui,"Segoe UI",sans-serif;
-    color:var(--dock-text); -webkit-user-select:none; user-select:none; }
-  /* 单一定形容器：铺满窗口，颜色/透明度/模糊度完全跟随主岛动态注入的变量，不做本地硬编码。 */
+    color:var(--dock-text, #f5f5f7); -webkit-user-select:none; user-select:none; }
+  /* 单一定形容器：铺满窗口，完全消费 Atoll 官方 atoll:theme Hook 下发的 --dock-* 变量与胶囊扩展变量。 */
   #pill{ width:100%; height:100%; display:flex; align-items:center; justify-content:center;
-    background:var(--pill-bg, transparent);
-    border:1px solid var(--pill-border, transparent);
+    background:var(--pill-bg, var(--dock-bg, #14161a));
+    border:1px solid var(--pill-border, var(--dock-line, rgba(255,255,255,.12)));
     -webkit-backdrop-filter:var(--pill-blur, none);
     backdrop-filter:var(--pill-blur, none);
     box-shadow:var(--pill-shadow, none);
     overflow:hidden; position:relative;
-    transition:background .18s ease, border-color .18s ease; }
-  #balln{ display:none; font-weight:700; font-size:13px; color:var(--dock-text); }
+    transition:background .16s ease, border-color .16s ease, box-shadow .16s ease; }
+  :root[data-dock-glass="1"] #pill{
+    background:var(--pill-bg, var(--dock-glass-surface, rgba(24,26,36,.32)));
+    border-color:var(--pill-border, var(--dock-glass-border, rgba(255,255,255,.16)));
+    -webkit-backdrop-filter:var(--pill-blur, blur(var(--dock-glass-surface-blur, 0px)) saturate(180%) brightness(1.06));
+    backdrop-filter:var(--pill-blur, blur(var(--dock-glass-surface-blur, 0px)) saturate(180%) brightness(1.06));
+    box-shadow:var(--pill-shadow, inset 0 1px 0 rgba(255,255,255,.18)); }
+  :root[data-dock-theme="light"][data-dock-glass="1"] #pill{
+    box-shadow:var(--pill-shadow, inset 0 1px 0 rgba(255,255,255,.55)); }
+  #balln{ display:none; font-weight:700; font-size:13px; color:var(--dock-text, #f5f5f7); }
   body.ball #balln{ display:block; }
   body.ball #bar{ display:none; }
   #bar{ width:100%; height:100%; display:flex; flex-direction:column; gap:4px; padding:6px 8px; }
   #head{ display:flex; align-items:center; gap:4px; }
-  #title{ flex:1 1 auto; color:var(--dock-muted, var(--dock-text)); opacity:.85; font-size:11px; }
-  .btn{ appearance:none; border:1px solid var(--pill-ctrl-border, transparent);
-    background:var(--pill-ctrl-bg, transparent);
+  #title{ flex:1 1 auto; color:var(--dock-muted, var(--dock-text, #a1a1a6)); opacity:.85; font-size:11px; }
+  .btn{ appearance:none; border:1px solid var(--pill-ctrl-border, var(--dock-line, transparent));
+    background:var(--pill-ctrl-bg, var(--dock-control, rgba(255,255,255,.1)));
     -webkit-backdrop-filter:var(--pill-ctrl-blur, none);
     backdrop-filter:var(--pill-ctrl-blur, none);
-    color:var(--dock-text); width:20px; height:20px;
+    color:var(--dock-text, #f5f5f7); width:20px; height:20px;
     border-radius:6px; font-size:15px; line-height:1; cursor:pointer; padding:0;
     transition:background .14s ease, border-color .14s ease; }
-  .btn:hover{ background:var(--pill-ctrl-hover, var(--pill-ctrl-bg)); }
+  :root[data-dock-glass="1"] .btn,
+  :root[data-dock-glass="1"] .chip{
+    background:var(--pill-ctrl-bg, var(--dock-glass-control, rgba(42,46,62,.26)));
+    border-color:var(--pill-ctrl-border, var(--dock-glass-border, rgba(255,255,255,.16)));
+    -webkit-backdrop-filter:var(--pill-ctrl-blur, blur(var(--dock-glass-control-blur, 0px)) saturate(150%));
+    backdrop-filter:var(--pill-ctrl-blur, blur(var(--dock-glass-control-blur, 0px)) saturate(150%)); }
+  .btn:hover{ filter:brightness(1.14); }
   #chips{ display:flex; flex-wrap:wrap; gap:6px; overflow-y:auto; overflow-x:hidden; align-content:flex-start;
     flex:1 1 auto; min-height:0; scrollbar-width:thin; }
   #chips::-webkit-scrollbar{ width:6px; }
-  #chips::-webkit-scrollbar-thumb{ background:var(--pill-border, transparent); border-radius:3px; }
+  #chips::-webkit-scrollbar-thumb{ background:var(--pill-border, var(--dock-line, rgba(255,255,255,.16))); border-radius:3px; }
   .chip{ display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 6px 0 10px; border-radius:9px;
-    background:var(--pill-ctrl-bg, transparent);
-    border:1px solid var(--pill-ctrl-border, transparent);
+    background:var(--pill-ctrl-bg, var(--dock-control, rgba(255,255,255,.1)));
+    border:1px solid var(--pill-ctrl-border, var(--dock-line, transparent));
     -webkit-backdrop-filter:var(--pill-ctrl-blur, none);
     backdrop-filter:var(--pill-ctrl-blur, none);
-    color:var(--dock-text); max-width:100%; }
+    color:var(--dock-text, #f5f5f7); max-width:100%; }
   .chip.missing{ opacity:.5; }
   .chip .ic{ flex:0 0 auto; width:14px; text-align:center; }
   .chip .nm{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .chip .x{ appearance:none; border:0; background:transparent; color:var(--dock-muted, var(--dock-text)); width:16px; height:16px;
+  .chip .x{ appearance:none; border:0; background:transparent !important; color:var(--dock-muted, var(--dock-text, #a1a1a6)); width:16px; height:16px;
     font-size:13px; line-height:1; cursor:pointer; padding:0; border-radius:5px; }
-  .chip .x:hover{ background:rgba(255,90,90,.25); color:#ffd0d0; }
-  #empty{ color:var(--dock-muted, var(--dock-text)); opacity:.7; font-size:11px; padding:2px; }
+  .chip .x:hover{ background:rgba(255,90,90,.25) !important; color:#ffd0d0; }
+  #empty{ color:var(--dock-muted, var(--dock-text, #a1a1a6)); opacity:.72; font-size:11px; padding:2px; }
   body.dragover #pill{ outline:2px dashed var(--dock-accent, currentColor); outline-offset:-4px; }
+  /* 按 Atoll liquid-glass-hooks.md §2.4 规范提供三档降级 */
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))){
+    #pill{ background:var(--dock-bg, #14161a); -webkit-backdrop-filter:none; backdrop-filter:none; }
+    .btn, .chip{ background:var(--dock-control, #2c2c2e); -webkit-backdrop-filter:none; backdrop-filter:none; }
+  }
   @media (prefers-reduced-transparency: reduce){
-    #pill, .btn, .chip{ -webkit-backdrop-filter:none; backdrop-filter:none; }
+    #pill{ background:var(--dock-bg, #14161a); -webkit-backdrop-filter:none; backdrop-filter:none; }
+    .btn, .chip{ background:var(--dock-control, #2c2c2e); -webkit-backdrop-filter:none; backdrop-filter:none; }
+  }
+  @media (forced-colors: active){
+    #pill{ background:Canvas; border:1px solid CanvasText; -webkit-backdrop-filter:none; backdrop-filter:none; box-shadow:none; }
+    .btn, .chip{ background:ButtonFace; color:ButtonText; border:1px solid ButtonText; -webkit-backdrop-filter:none; backdrop-filter:none; }
   }
 </style>
 </head>
