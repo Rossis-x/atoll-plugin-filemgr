@@ -27,10 +27,10 @@
     </div>
     <nav id="fm-mode-tabs" class="fm-mode-tabs" role="tablist" aria-label="功能视图切换">
       <button type="button" class="fm-mode-tab active" role="tab" aria-selected="true" data-mode="files">
-        <span class="ico-slot" data-ui-ico="folderOpen" data-ui-size="13"></span><span>文件浏览</span>
+        <span class="ico-slot" data-ui-ico="hardDrive" data-ui-size="13"></span><span>全盘浏览</span>
       </button>
-      <button type="button" class="fm-mode-tab" role="tab" aria-selected="false" data-mode="ports">
-        <span class="ico-slot" data-ui-ico="network" data-ui-size="13"></span><span>本机端口</span>
+      <button type="button" class="fm-mode-tab" role="tab" aria-selected="false" data-mode="github">
+        <span class="ico-slot" data-ui-ico="github" data-ui-size="13"></span><span>GitHub 抽屉</span>
       </button>
       <button type="button" class="fm-mode-tab" role="tab" aria-selected="false" data-mode="agents">
         <span class="ico-slot" data-ui-ico="bot" data-ui-size="13"></span><span>Agent 产物</span>
@@ -76,8 +76,8 @@
             <span id="stash-count-badge" class="count-pill">0</span>
           </div>
           <div class="stash-head-right">
-            <button id="btn-toggle-subisland" class="icon-btn subisland-btn" type="button" aria-pressed="true"
-              data-tip="子灵动岛：已开启（点击关闭）" aria-label="开启或关闭子灵动岛">
+            <button id="btn-toggle-subisland" class="icon-btn subisland-btn" type="button" aria-pressed="false"
+              data-tip="子灵动岛：已关闭（点击开启）" aria-label="开启或关闭子灵动岛">
               <span class="ico-slot" data-ui-ico="subisland" data-ui-size="16"></span>
             </button>
             <button id="btn-collapse-stash" class="icon-btn" type="button" title="折叠暂存栏（释放浏览与预览宽度）" aria-label="折叠暂存栏">
@@ -138,18 +138,19 @@
          aria-valuemin="200" aria-valuemax="640" tabindex="0"
          title="拖动调整左右宽度，双击恢复默认"></div>
 
-    <!-- ============ 右：主工作区（文件浏览 / 本机端口 / Agent 产物） ============ -->
+    <!-- ============ 右：主工作区（全盘文件浏览 / GitHub 抽屉 / Agent 产物） ============ -->
     <div id="preview-col">
       <div id="files-view" class="tab-view">
+      <!-- 改造 4：移除「打开文件夹」按钮，原右侧操作按钮与全盘搜索框全部左移对齐 -->
       <nav class="toolbar preview-toolbar" aria-label="浏览操作">
-        <button id="open" class="primary compact" title="打开文件夹">
-          <span class="ico-slot" data-ui-ico="folderOpen"></span><span>打开文件夹</span>
-        </button>
-        <button id="up" class="icon-btn" title="上一级" aria-label="上一级">
+        <button id="up" class="icon-btn" title="上一级 / 返回全盘" aria-label="上一级">
           <span class="ico-slot" data-ui-ico="arrowUp"></span>
         </button>
         <button id="refresh" class="icon-btn" title="刷新" aria-label="刷新">
           <span class="ico-slot" data-ui-ico="refresh"></span>
+        </button>
+        <button id="index-rebuild" class="icon-btn" title="后台重建全盘索引" aria-label="重建全盘索引">
+          <span class="ico-slot" data-ui-ico="zap"></span>
         </button>
         <button id="fav-open" class="icon-btn" title="常用文件夹" aria-label="常用文件夹">
           <span class="ico-slot" data-ui-ico="star"></span>
@@ -159,7 +160,7 @@
         </button>
         <div id="search-box" class="search-box">
           <span class="search-ico" data-ui-ico="search" data-ui-size="13"></span>
-          <input id="search-input" type="search" placeholder="搜索所有磁盘…" autocomplete="off" spellcheck="false" aria-label="搜索所有磁盘里的文件" title="输入关键字后停顿或回车，检索「位置」里所有磁盘/根目录下的文件">
+          <input id="search-input" type="search" placeholder="全盘实时搜索… 支持 ext:rs,md  type:dir  drive:F" autocomplete="off" spellcheck="false" aria-label="搜索所有磁盘里的文件" title="方案 A 全盘索引实时检索：输入关键字即刻定位全盘文件">
           <button id="search-clear" class="ghost tiny" type="button" title="清除搜索" aria-label="清除搜索" hidden>
             <span class="ico-slot" data-ui-ico="close" data-ui-size="12"></span>
           </button>
@@ -174,30 +175,11 @@
         </div>
       </nav>
 
-      <section id="jump" hidden>
-        <h2>手动输入路径</h2>
-        <form id="jump-form">
-          <label>文件夹绝对路径
-            <input id="jump-input" placeholder="例如 C:\Users\Public" autocomplete="off" spellcheck="false">
-          </label>
-          <div class="actions">
-            <button type="submit" class="primary">打开</button>
-            <button type="button" id="jump-cancel">取消</button>
-          </div>
-        </form>
-        <p class="note">想挑文件夹直接点顶栏的「打开文件夹」，会弹出目录选择器。</p>
-      </section>
-
       <div class="workspace" id="workspace" data-split="vertical">
         <aside id="side">
-          <section id="browse" aria-label="文件夹">
-            <!-- 目录多标签栏 -->
-            <div id="browse-tabs" class="browse-tabs" role="tablist" aria-label="目录标签页">
-              <div id="browse-tabs-list" class="browse-tabs-list"></div>
-              <button id="btn-new-tab" class="tab-new-btn" type="button" title="新建目录标签页" aria-label="新建标签页">
-                <span class="ico-slot" data-ui-ico="plus" data-ui-size="13"></span>
-              </button>
-            </div>
+          <section id="browse" aria-label="全盘文件管理">
+            <!-- 改造 2：原「打开文件夹」下方栏改为显示本机所有盘符（含全部磁盘全盘索引入口） -->
+            <div id="drive-bar" class="drive-bar" role="tablist" aria-label="本机磁盘盘符"></div>
 
             <div id="browse-crumbs" class="crumbs"></div>
 
@@ -227,7 +209,10 @@
             </div>
 
             <div id="browse-head" class="browse-head" role="row">
-              <span aria-hidden="true"></span><span aria-hidden="true"></span>
+              <span aria-hidden="true"></span>
+              <button id="browse-head-up" class="head-up-btn" type="button" title="返回上一级目录" aria-label="返回上一级目录">
+                <span class="ico-slot" data-ui-ico="arrowUp" data-ui-size="13"></span>
+              </button>
               <button type="button" role="columnheader" data-sort="name">名称</button>
               <button type="button" role="columnheader" data-sort="type">类型</button>
               <button type="button" role="columnheader" data-sort="size">大小</button>
@@ -262,7 +247,7 @@
         </section>
       </div>
       </div>
-      <section id="ports-pane" class="tab-view" aria-label="本机占用端口" hidden></section>
+      <section id="ports-pane" class="tab-view" aria-label="GitHub 抽屉" hidden></section>
       <section id="agents-pane" class="tab-view" aria-label="Agent 会话产物" hidden></section>
     </div>
   </div>

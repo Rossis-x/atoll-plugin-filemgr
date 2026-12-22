@@ -461,3 +461,46 @@
   display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--dock-muted);cursor:pointer;
 }
 .gh-check-lbl input{margin:0;accent-color:var(--dock-accent)}
+.gh-adv-box{
+  display:flex;flex-direction:column;gap:7px;padding-top:6px;
+  border-top:1px dashed var(--dock-line);
+}
+.gh-form-err{
+  padding:5px 8px;border-radius:7px;font-size:11.5px;
+  color:#fda4af;border:1px solid rgba(244,63,94,.42);background:rgba(244,63,94,.12);
+}
+:root[data-dock-theme="light"] .gh-form-err{color:#be123c}
+
+/* ---- GitHub 抽屉简略视图（暂存栏未收起时：项目名 + GitHub 仓库 + 启动/关闭） ---- */
+.gh-compact-bar{gap:6px}
+.gh-compact-hint{
+  font-size:11px;color:var(--dock-muted);white-space:nowrap;flex:none;
+}
+.gh-compact-list{gap:6px}
+.gh-compact-card{
+  padding:8px 10px;gap:6px;
+}
+.gh-compact-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;
+}
+.gh-compact-info{
+  display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 auto;
+}
+.gh-compact-title{
+  display:flex;align-items:center;gap:7px;min-width:0;
+}
+.gh-compact-title .port-proc-name{
+  font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.gh-compact-repo{
+  align-self:flex-start;max-width:100%;overflow:hidden;
+}
+.gh-compact-repo span{
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.gh-compact-norepo{
+  font-size:11px;color:var(--dock-muted);opacity:.72;
+}
+.gh-compact-actions{
+  display:flex;align-items:center;gap:6px;flex:none;
+}

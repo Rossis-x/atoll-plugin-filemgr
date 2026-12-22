@@ -99,9 +99,6 @@ function windowsDrives() {
   return out
 }
 
-// 本机偏好目录（仅作快捷入口，排在盘符之后；换机器时这里不存在会被自动跳过）。
-const PREFERRED = ['F:\\AI REP']
-
 export function roots(extra = []) {
   const list = []
   const seen = new Set()
@@ -115,15 +112,13 @@ export function roots(extra = []) {
     seen.add(key)
     list.push({ label, path: abs })
   }
-  // 顺序：用户目录/桌面/文档/下载 排最前 —— 任何 Windows 机器都有，首页就落在用户目录；
-  // 盘符其次；本机偏好目录和用户手动添加的文件夹最后。
-  // 以前 PREFERRED 排第一，换一台机器（没有 F:\AI REP）时首页会退到第一个盘符 = C:\ 根目录。
+  // 顺序：用户目录/桌面/文档/下载 排最前 —— 任何 Windows 机器都有；
+  // 盘符其次；用户手动添加的额外目录最后（不含任何硬编码个人路径）。
   push('用户目录', os.homedir())
   push('桌面', path.join(os.homedir(), 'Desktop'))
   push('文档', path.join(os.homedir(), 'Documents'))
   push('下载', path.join(os.homedir(), 'Downloads'))
   for (const d of windowsDrives()) push(d.label, d.path)
-  for (const dir of PREFERRED) push(dir, dir)
   for (const dir of extra) push(dir, dir)
   return list
 }

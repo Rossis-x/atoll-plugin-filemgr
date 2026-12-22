@@ -1,6 +1,6 @@
 {
   "name": "atoll-plugin-filemgr",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Atoll 文件管理插件：目录浏览 + 递归分类筛选 + 文件预览（Markdown / 图片 / Office / 代码 / ZIP）+ 文件暂存中转站 + 官方同款液态玻璃外观与壁纸构图预览（1.3.0 起适配 Atoll 3.0+）。",
   "type": "module",
   "bin": {

@@ -251,13 +251,26 @@ main.fm > #error{margin:0 8px 6px;flex:none;font-size:12px}
   border:1px solid var(--dock-line);border-radius:999px;outline:none;
   transition:border-color .14s,box-shadow .14s;
 }
+.search-box input[type=search]::-webkit-search-cancel-button,
+.search-box input[type=search]::-webkit-search-decoration,
+input[type=search]::-webkit-search-cancel-button{
+  -webkit-appearance:none;
+  appearance:none;
+  display:none;
+}
 .search-box input[type=search]:focus{
   border-color:var(--dock-accent);
   box-shadow:0 0 0 2px color-mix(in srgb,var(--dock-accent) 22%,transparent);
 }
 .search-box #search-clear{
-  position:absolute;right:4px;width:20px;height:20px;min-height:20px;min-width:20px;
+  position:absolute;right:5px;width:20px;height:20px;min-height:20px;min-width:20px;
   padding:0;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;
+  color:var(--dock-muted);background:transparent;border:0;
+  transition:color .14s,background .14s;
+}
+.search-box #search-clear:hover{
+  color:var(--dock-accent);
+  background:color-mix(in srgb,var(--dock-accent) 16%,transparent);
 }
 
 .search-head{padding:4px 2px 8px;color:var(--dock-muted);font-size:12px;border-bottom:1px solid var(--dock-line);margin-bottom:6px}
@@ -404,6 +417,19 @@ body[data-layout=double] #side{
 .browse-head button.on[data-dir=asc]::after{content:'▲';font-size:10px;opacity:.8;margin-left:4px}
 .browse-head button.on[data-dir=desc]::after{content:'▼';font-size:10px;opacity:.8;margin-left:4px}
 .browse-head button:nth-child(5),.browse-head button:nth-child(6){text-align:right}
+.browse-head .head-up-btn{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:22px;height:20px;min-height:20px;padding:0;margin:0 auto;
+  border-radius:5px;color:var(--dock-muted);
+  transition:background .12s,color .12s,opacity .12s,transform .1s;
+}
+.browse-head .head-up-btn .ico-slot{display:inline-flex;align-items:center;justify-content:center;line-height:0}
+.browse-head .head-up-btn:hover:not(:disabled){
+  background:color-mix(in srgb,var(--dock-control) 90%,transparent);
+  color:var(--dock-accent);
+}
+.browse-head .head-up-btn:active:not(:disabled){transform:translateY(-1px)}
+.browse-head .head-up-btn:disabled{opacity:.32;cursor:default}
 
 body[data-layout=double] #preview-col .filelist:not(.grid-view) .row{
   display:grid;
@@ -597,28 +623,48 @@ body[data-layout=double] #preview-col .filelist:not(.grid-view) .row.active{
 .fav-item:hover .fav-del{opacity:.75}
 .fav-item .fav-del:hover{opacity:1;background:rgba(255,95,87,.18);color:#ff6b7a}
 
-/* ---- 框选 + 多选 + 拖拽反馈 ---- */
+/* ---- 框选 + 多选 + 拖拽反馈（Arke 级 GPU 合成层选框） ---- */
 .filelist .row{user-select:none;-webkit-user-select:none}
 #browse-list{position:relative}
 #rubber{
-  position:fixed;z-index:60;pointer-events:none;display:none;
-  border:1px solid var(--dock-accent);border-radius:4px;
-  background:color-mix(in srgb,var(--dock-accent) 18%,transparent);
+  position:fixed;left:0;top:0;z-index:60;pointer-events:none;display:none;
+  will-change:transform,width,height;
+  border:1px solid color-mix(in srgb,var(--dock-accent) 85%,#fff);
+  border-radius:6px;
+  background:color-mix(in srgb,var(--dock-accent) 16%,transparent);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.12), 0 4px 14px color-mix(in srgb,var(--dock-accent) 18%,transparent);
 }
 #rubber.on{display:block}
 .filelist .row.sel{
-  background:color-mix(in srgb,var(--dock-accent) 16%,transparent);
+  background:color-mix(in srgb,var(--dock-accent) 18%,transparent);
+  border-color:color-mix(in srgb,var(--dock-accent) 42%,transparent);
   box-shadow:inset 3px 0 0 var(--dock-accent);
 }
-.filelist .row.sel .nm{color:var(--dock-text)}
+.filelist .row.sel .nm{color:var(--dock-text);font-weight:600}
 body[data-boxing=true]{user-select:none;cursor:crosshair}
+body[data-boxing=true] .filelist .row{transition:none}
 body[data-dragging=true]{user-select:none;cursor:grabbing}
 .filelist .row.drag-src{opacity:.42}
 .drag-ghost{
-  position:fixed;z-index:70;pointer-events:none;
+  position:fixed;left:0;top:0;z-index:70;pointer-events:none;will-change:transform;
   padding:4px 11px;border-radius:999px;font-size:12px;line-height:1.4;
   background:var(--dock-accent);color:var(--dock-accent-ink,#04122b);font-weight:700;
   box-shadow:0 8px 22px rgba(0,0,0,.42);
+}
+.browse-sel-bar{
+  display:inline-flex;align-items:center;gap:5px;margin-left:auto;flex:none;
+}
+.browse-sel-bar[hidden]{display:none}
+.browse-sel-count{
+  font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;
+  color:var(--dock-accent);
+  background:color-mix(in srgb,var(--dock-accent) 16%,transparent);
+  border:1px solid color-mix(in srgb,var(--dock-accent) 36%,transparent);
+}
+.browse-sel-stash{
+  display:inline-flex;align-items:center;gap:3px;
+  color:var(--dock-accent) !important;
+  border-color:color-mix(in srgb,var(--dock-accent) 45%,transparent) !important;
 }
 .filelist .row:active{background:color-mix(in srgb,var(--dock-accent) 22%,transparent)}
 
@@ -1028,10 +1074,22 @@ html[data-fm-glass="1"] details{
   html[data-fm-glass="1"] #side,
   html[data-fm-glass="1"] #stage,
   html[data-fm-glass="1"] .fav-pop,
-  html[data-fm-glass="1"] .dirpick-card{
-    background:var(--dock-card);
+  html[data-fm-glass="1"] .dirpick-card,
+  .wall-preview-hud,
+  .lb-overlay,
+  .dirpick,
+  #drop-overlay{
     -webkit-backdrop-filter:none;
     backdrop-filter:none;
+  }
+  html[data-fm-glass="1"] #stash-col,
+  html[data-fm-glass="1"] #preview-col,
+  html[data-fm-glass="1"] .look-card,
+  html[data-fm-glass="1"] #side,
+  html[data-fm-glass="1"] #stage,
+  html[data-fm-glass="1"] .fav-pop,
+  html[data-fm-glass="1"] .dirpick-card{
+    background:var(--dock-card);
   }
   html[data-fm-glass="1"] #stash-col::before,
   html[data-fm-glass="1"] #stash-col::after,
@@ -1042,3 +1100,77 @@ html[data-fm-glass="1"] details{
   body[data-has-wall]{background-image:none}
   .fm-wall-layer{display:none}
 }
+
+/* ---- 改造 2：本机全盘盘符栏 (#drive-bar) 与下方精致横向滑动条 ---- */
+.drive-bar{
+  display:flex;align-items:center;gap:6px;min-height:36px;
+  padding:2px 2px 8px;border-bottom:1px solid color-mix(in srgb,var(--dock-line) 65%,transparent);
+  overflow-x:scroll;overflow-y:hidden;
+  scrollbar-width:thin;
+  scrollbar-color:color-mix(in srgb,var(--dock-accent) 55%,var(--dock-muted)) color-mix(in srgb,var(--dock-line) 45%,transparent);
+}
+.drive-bar::-webkit-scrollbar{height:6px}
+.drive-bar::-webkit-scrollbar-track{
+  background:color-mix(in srgb,var(--dock-line) 42%,transparent);
+  border-radius:999px;
+}
+.drive-bar::-webkit-scrollbar-thumb{
+  background:color-mix(in srgb,var(--dock-accent) 52%,var(--dock-muted));
+  border-radius:999px;
+  transition:background .14s;
+}
+.drive-bar::-webkit-scrollbar-thumb:hover{
+  background:var(--dock-accent);
+}
+.drive-chip{
+  display:inline-flex;align-items:center;gap:6px;
+  height:27px;min-height:27px;padding:0 10px;
+  border-radius:8px;border:1px solid var(--dock-line);
+  background:color-mix(in srgb,var(--dock-control) 65%,transparent);
+  color:var(--dock-muted);font-size:11.5px;font-weight:600;cursor:pointer;flex:none;
+  transition:background .12s,border-color .12s,color .12s;
+}
+.drive-chip:hover{background:var(--dock-control);color:var(--dock-text);border-color:color-mix(in srgb,var(--dock-accent) 40%,transparent);filter:none}
+.drive-chip.active{
+  background:color-mix(in srgb,var(--dock-accent) 18%,transparent);
+  border-color:color-mix(in srgb,var(--dock-accent) 55%,transparent);
+  color:var(--dock-text);
+}
+.drive-chip .drive-ico{display:inline-flex;align-items:center;color:var(--dock-accent)}
+.drive-chip .drive-meta{font-size:10.5px;font-weight:500;color:var(--dock-muted);font-variant-numeric:tabular-nums}
+.drive-chip .drive-meta.scanning{color:var(--dock-accent)}
+.drive-chip .drive-meter{
+  width:34px;height:4px;border-radius:999px;overflow:hidden;
+  background:color-mix(in srgb,var(--dock-line) 85%,transparent);display:inline-block;
+}
+.drive-chip .drive-meter-fill{
+  display:block;height:100%;background:var(--dock-accent);border-radius:999px;
+}
+.whole-crumb{font-size:11.5px;color:var(--dock-muted);padding:2px 6px}
+
+/* ---- 改造 1：文件夹单击预览态（「再点进入」角标与预览区列表） ---- */
+.dir-enter-badge{
+  flex:none;font-size:10px;font-weight:600;line-height:1.2;padding:1px 6px;border-radius:999px;
+  background:color-mix(in srgb,var(--dock-accent) 22%,transparent);
+  color:var(--dock-accent);border:1px solid color-mix(in srgb,var(--dock-accent) 45%,transparent);
+  white-space:nowrap;
+}
+.dir-preview-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  padding-bottom:8px;margin-bottom:6px;border-bottom:1px solid var(--dock-line);
+}
+.dir-preview-title{display:flex;align-items:center;gap:7px;min-width:0}
+.dir-preview-title h2{margin:0;font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dir-preview-actions{display:flex;align-items:center;gap:6px;flex:none}
+.dir-preview-sub{margin:0 0 8px;font-size:11.5px;color:var(--dock-muted);word-break:break-all}
+.dir-preview-list .srow{
+  display:grid;grid-template-columns:22px minmax(0,1fr) 118px 72px;
+  align-items:center;gap:8px;width:100%;text-align:left;border:0;
+  background:transparent;border-radius:8px;padding:5px 8px;min-height:29px;
+  cursor:pointer;font:inherit;color:inherit;transition:background .12s;
+}
+.dir-preview-list .srow:hover{background:var(--dock-control)}
+.dir-preview-list .srow .si{display:inline-flex;align-items:center;justify-content:center}
+.dir-preview-list .srow .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;color:var(--dock-text);font-size:12.5px}
+.dir-preview-list .srow .dt{text-align:right;color:var(--dock-muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dir-preview-list .srow .sz{text-align:right;color:var(--dock-muted);font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}

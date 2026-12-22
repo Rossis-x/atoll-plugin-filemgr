@@ -13,7 +13,7 @@ import { checkProtection } from './ports.mjs'
 
 const CONFIG_DIR = 'config'
 const CONFIG_FILE = 'github-apps.json'
-const UA = 'atoll-plugin-filemgr/1.5.0 (+https://github.com/Rossis-x/atoll-plugin-filemgr)'
+const UA = 'atoll-plugin-filemgr/1.5.1 (+https://github.com/Rossis-x/atoll-plugin-filemgr)'
 const REQ_TIMEOUT_MS = 6500
 
 // 常见从 GitHub Releases 发布的 Windows 桌面端软件目录（仅作自动发现匹配，不含任何本机写死路径）
@@ -30,7 +30,7 @@ export const KNOWN_GITHUB_APPS = [
   { id: 'timbre', name: 'Timbre', repo: 'tonewright/overtone-releases', exeNames: ['timbre.exe'], tagPrefix: 'timbre-' },
   { id: 'clash-verge', name: 'Clash Verge Rev', repo: 'clash-verge-rev/clash-verge-rev', exeNames: ['clash-verge.exe'] },
   { id: 'mihomo-party', name: 'Mihomo Party', repo: 'mihomo-party-org/mihomo-party', exeNames: ['mihomo party.exe'] },
-  { id: 'flclash', name: 'FlClash', repo: 'chen08209/FlClash', exeNames: ['flclash.exe'] },
+  { id: 'flclash', name: 'FlClash', repo: 'concord-net/FlClash', exeNames: ['flclash.exe'] },
   { id: 'cherry-studio', name: 'Cherry Studio', repo: 'CherryHQ/cherry-studio', exeNames: ['cherry studio.exe'] },
   { id: 'localsend', name: 'LocalSend', repo: 'localsend/localsend', exeNames: ['localsend_app.exe'] },
   { id: 'flow-launcher', name: 'Flow Launcher', repo: 'Flow-Launcher/Flow.Launcher', exeNames: ['flow.launcher.exe'] },
@@ -354,6 +354,31 @@ function httpsRequestOnce(urlStr, opts = {}) {
   })
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+
+async function httpsRequestFollow(urlStr, opts = {}) {
+  const { maxRedirects = 5, stopOnLocation = null, ...reqOpts } = opts
+  let current = urlStr
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const res = await httpsRequestOnce(current, reqOpts)
+    const loc = String(res.headers?.location || '').trim()
+    if (!REDIRECT_STATUSES.has(res.status) || !loc) {
+      return { ...res, finalUrl: current }
+    }
+    let nextUrl = ''
+    try { nextUrl = new URL(loc, current).toString() } catch { return { ...res, finalUrl: current } }
+    if (typeof stopOnLocation === 'function' && stopOnLocation(nextUrl, res)) {
+      return { ...res, headers: { ...res.headers, location: nextUrl }, finalUrl: nextUrl }
+    }
+    const nextHost = new URL(nextUrl).hostname.toLowerCase()
+    if (nextHost !== 'github.com' && nextHost !== 'api.github.com') {
+      return { ...res, finalUrl: current }
+    }
+    current = nextUrl
+  }
+  throw new Error('GitHub 重定向次数过多')
+}
+
 async function fetchLatestFromGitHub(repo, includePrerelease = false, tagPrefix = '') {
   const slug = normalizeRepo(repo)
   if (!slug) throw new Error('无效的 GitHub 仓库地址（格式应为 owner/repo）')
@@ -363,12 +388,17 @@ async function fetchLatestFromGitHub(repo, includePrerelease = false, tagPrefix 
   const baseUrl = `https://github.com/${slug}`
   let lastErr = null
 
-  // 路径 1：稳定版且未指定 tag 前缀时，优先走 /releases/latest 302 跳转（完全不消耗 GitHub API 额度！）
+  // 路径 1：稳定版且未指定 tag 前缀时，优先走 /releases/latest 重定向跳转（完全不消耗 GitHub API 额度！）
+  // 自动跟随仓库更名/迁移产生的 301/302 跳转，直到命中 /releases/tag/<tag>
   let redirectTag = ''
   let redirectUrl = ''
   if (!includePrerelease && !prefix) {
     try {
-      const r = await httpsRequestOnce(`${baseUrl}/releases/latest`, { method: 'HEAD', proxyUrl })
+      const r = await httpsRequestFollow(`${baseUrl}/releases/latest`, {
+        method: 'HEAD',
+        proxyUrl,
+        stopOnLocation: nextUrl => /\/releases\/tag\/([^/?#]+)/i.test(nextUrl),
+      })
       const loc = String(r.headers?.location || '')
       const m = loc.match(/\/releases\/tag\/([^/?#]+)/i)
       if (m) {
@@ -380,9 +410,9 @@ async function fetchLatestFromGitHub(repo, includePrerelease = false, tagPrefix 
     }
   }
 
-  // 路径 2：拉取 releases.atom（无 API 限流，拿到精确发布时间、预发布过滤与多组件 tagPrefix 过滤）
+  // 路径 2：拉取 releases.atom（无 API 限流，自动跟随仓库更名 301/302，拿到精确发布时间、预发布过滤与多组件 tagPrefix 过滤）
   try {
-    const atomRes = await httpsRequestOnce(`${baseUrl}/releases.atom`, {
+    const atomRes = await httpsRequestFollow(`${baseUrl}/releases.atom`, {
       method: 'GET',
       headers: { Accept: 'application/atom+xml,application/xml,text/xml' },
       proxyUrl,
@@ -445,7 +475,7 @@ async function fetchLatestFromGitHub(repo, includePrerelease = false, tagPrefix 
     const apiPath = (includePrerelease || prefix)
       ? `https://api.github.com/repos/${slug}/releases?per_page=20`
       : `https://api.github.com/repos/${slug}/releases/latest`
-    const apiRes = await httpsRequestOnce(apiPath, { method: 'GET', headers: apiHeaders, proxyUrl })
+    const apiRes = await httpsRequestFollow(apiPath, { method: 'GET', headers: apiHeaders, proxyUrl })
     if (apiRes.status === 200) {
       const parsed = JSON.parse(apiRes.body)
       const rel = Array.isArray(parsed)
@@ -464,6 +494,9 @@ async function fetchLatestFromGitHub(repo, includePrerelease = false, tagPrefix 
           error: '',
         }
       }
+    }
+    if (apiRes.status === 403 && String(apiRes.headers?.['x-ratelimit-remaining'] || '') === '0') {
+      throw new Error('GitHub API 匿名限流 (HTTP 403)')
     }
     throw new Error(`GitHub 返回 HTTP ${apiRes.status}`)
   } catch (e) {
@@ -945,18 +978,48 @@ export async function checkGithubAppUpdate(storage, id) {
 
 export async function saveGithubApp(storage, raw) {
   if (!raw || typeof raw !== 'object') throw new Error('无效的软件配置')
-  const repo = normalizeRepo(raw.repo || '')
-  const exePath = assertLocalPathSafe(raw.exePath || '', { label: '可执行文件', requireExe: true })
-  const dirPath = assertLocalPathSafe(raw.dirPath || '', { label: '软件目录', requireExe: false }) || (exePath ? path.dirname(exePath) : '')
-  if (!repo && !exePath) throw new Error('至少需要填写 GitHub 仓库或本地可执行文件路径')
+  let repo = normalizeRepo(raw.repo || '')
   if (raw.repo && !repo) throw new Error('GitHub 仓库格式无效，请填写 owner/repo 或完整 GitHub 链接')
+
+  let rawExeOrDir = assertLocalPathSafe(raw.exePath || '', { label: '可执行文件/目录', requireExe: false })
+  let dirPath = assertLocalPathSafe(raw.dirPath || '', { label: '软件目录', requireExe: false })
+  let exePath = ''
+
+  if (rawExeOrDir) {
+    let isDir = false
+    try { isDir = fs.existsSync(rawExeOrDir) && fs.statSync(rawExeOrDir).isDirectory() } catch { isDir = false }
+    if (isDir) {
+      dirPath = dirPath || rawExeOrDir
+      const picked = pickMainExeInDir(rawExeOrDir, raw.name || path.basename(rawExeOrDir))
+      if (!picked) throw new Error(`目录中未找到可执行文件 (.exe)：${rawExeOrDir}`)
+      exePath = picked
+    } else {
+      exePath = assertLocalPathSafe(rawExeOrDir, { label: '可执行文件', requireExe: true })
+      dirPath = dirPath || path.dirname(exePath)
+    }
+  } else if (dirPath) {
+    const picked = pickMainExeInDir(dirPath, raw.name || path.basename(dirPath))
+    if (picked) exePath = picked
+  }
+
+  if (!repo && !exePath) throw new Error('请填写可执行文件 (.exe) 或其所在目录')
+
+  // 若未手填 GitHub 仓库，但所选 .exe 命中内置目录表，则自动补全仓库与 Tag 前缀
+  let tagPrefix = String(raw.tagPrefix || '').trim()
+  if (!repo && exePath) {
+    const known = KNOWN_BY_EXE.get(path.basename(exePath).toLowerCase())
+    if (known) {
+      repo = known.repo
+      if (!tagPrefix && known.tagPrefix) tagPrefix = known.tagPrefix
+    }
+  }
 
   const store = (await readStore(storage)) || { schema: 1, apps: [] }
   const existingIdx = raw.id ? store.apps.findIndex(a => a.id === raw.id) : -1
   const prev = existingIdx >= 0 ? store.apps[existingIdx] : null
   const repoChanged = prev && prev.repo.toLowerCase() !== repo.toLowerCase()
   const preChanged = prev && !!prev.includePrerelease !== !!raw.includePrerelease
-  const prefixChanged = prev && String(prev.tagPrefix || '') !== String(raw.tagPrefix || '').trim()
+  const prefixChanged = prev && String(prev.tagPrefix || '') !== tagPrefix
 
   const entry = sanitizeAppEntry({
     ...(prev || {}),
@@ -964,6 +1027,7 @@ export async function saveGithubApp(storage, raw) {
     repo,
     exePath,
     dirPath,
+    tagPrefix,
     lastCheck: (repoChanged || preChanged || prefixChanged) ? null : (prev?.lastCheck || null),
   })
 

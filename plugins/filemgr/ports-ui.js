@@ -1,40 +1,17 @@
-// 本机占用端口可视化 + GitHub 桌面端软件管理（紧凑实用派：双子视图，纯 SVG 占比条）。
-// GitHub 桌面软件模块参考设计：JadnK/CodeDeck（卡片与独立启动）、ImranR98/Obtainium（无 API 限流 Release 检查与版本对比）。
+// GitHub 抽屉（本机 GitHub 桌面端软件管理：运行状态、无 API 限流 Release 检查、版本对比与独立启停）。
 // 严格遵守 CSP：零 innerHTML、零外链。
 (() => {
   'use strict'
 
   const SVG_NS = 'http://www.w3.org/2000/svg'
-  const SUBVIEW_KEY = 'fm_ports_subview_v1'
-  const CAT_META = [
-    { key: 'ai', label: 'AI / 代理', color: '#8b5cf6', cls: 'c-ai' },
-    { key: 'dev', label: 'Web / Dev', color: '#10b981', cls: 'c-dev' },
-    { key: 'db', label: '数据库', color: '#f59e0b', cls: 'c-db' },
-    { key: 'other', label: '其他应用', color: '#64748b', cls: 'c-other' },
-    { key: 'system', label: '系统服务', color: '#475569', cls: 'c-system' },
-  ]
-  const CAT_LABEL = Object.fromEntries(CAT_META.map(c => [c.key, c.label]))
 
   let host = null
   let root = null
   let active = false
-  let subview = 'ports' // 'ports' | 'apps'
-  try {
-    const saved = localStorage.getItem(SUBVIEW_KEY)
-    if (saved === 'ports' || saved === 'apps') subview = saved
-  } catch { /* ignore */ }
-
-  // ── 本机端口状态 ──
-  let loading = false
-  let data = null
-  let viewMode = 'process' // 'process' | 'table'
-  let catFilter = 'all'
-  let onlyTcp = false
-  let onlyExposed = false
-  let query = ''
+  // 当左侧暂存栏未收起时，使用简略显示模式（只显示项目名、GitHub 仓库、启动与关闭）
+  let compactMode = true
   let autoRefresh = false
   let timer = null
-  let confirmPid = null
 
   // ── GitHub 桌面端软件状态 ──
   let appsLoading = false
@@ -49,6 +26,8 @@
   let confirmRemoveId = null
   let formOpen = false
   let formSaving = false
+  let formAdvanced = false
+  let formError = ''
   let formDraft = emptyDraft()
 
   function emptyDraft() {
@@ -116,246 +95,7 @@
     return svg
   }
 
-  function switchSubview(next) {
-    if (next !== 'ports' && next !== 'apps') return
-    subview = next
-    try { localStorage.setItem(SUBVIEW_KEY, next) } catch { /* ignore */ }
-    if (next === 'ports' && !data) void refreshPorts(false)
-    if (next === 'apps' && !appsData) void refreshApps(false)
-    render()
-  }
-
-  // ================================================================ 端口子视图逻辑
-
-  function matchPort(p) {
-    if (onlyTcp && p.proto !== 'TCP') return false
-    if (onlyExposed && p.exposure !== 'exposed') return false
-    if (catFilter !== 'all' && p.category !== catFilter) return false
-    if (query) {
-      const q = query.toLowerCase()
-      const hay = `${p.port} ${p.proto} ${p.process} ${p.pid} ${p.label} ${p.addr} ${p.cmdLine} ${p.workDir}`.toLowerCase()
-      if (!hay.includes(q)) return false
-    }
-    return true
-  }
-
-  async function refreshPorts(silent = false) {
-    if (!host || loading) return
-    loading = true
-    if (!silent && !data) render()
-    try {
-      const res = await host.call('ports.scan', { includeUdp: true })
-      data = res
-      if (!silent) host.ok(`端口扫描完成：${res.summary.total} 个占用（${res.elapsedMs}ms）`)
-    } catch (e) {
-      if (!silent) host.bad(e?.message || String(e))
-    } finally {
-      loading = false
-      render()
-    }
-  }
-
-  function setAutoRefresh(on) {
-    autoRefresh = !!on
-    if (timer) { clearInterval(timer); timer = null }
-    if (autoRefresh && active) {
-      timer = setInterval(() => {
-        if (!active) return
-        if (subview === 'ports') void refreshPorts(true)
-        else void refreshApps(true)
-      }, 5000)
-    }
-    render()
-  }
-
-  async function doKill(pid, procName) {
-    try {
-      const res = await host.call('ports.kill', { pid })
-      confirmPid = null
-      host.ok(`已结束进程 ${res.process || procName} (PID ${pid})`)
-      await refreshPorts(true)
-    } catch (e) {
-      host.bad(e?.message || String(e))
-    }
-  }
-
-  function renderPortsOverview() {
-    const { el } = host
-    const sum = data?.summary || { total: 0, listeningTcp: 0, boundUdp: 0, exposed: 0, byCategory: {} }
-    const stats = el('div', { class: 'ev-stats' }, [
-      el('span', {}, ['占用 ', el('b', { text: String(sum.total) })]),
-      el('span', {}, ['TCP 监听 ', el('b', { text: String(sum.listeningTcp) })]),
-      el('span', {}, ['UDP 绑定 ', el('b', { text: String(sum.boundUdp) })]),
-      el('span', {}, ['0.0.0.0 暴露 ', el('b', { text: String(sum.exposed) })]),
-      data ? el('span', { text: `${data.byProcess.length} 个进程 · ${data.elapsedMs}ms` }) : null,
-    ])
-    const legend = el('div', { class: 'ev-legend' }, CAT_META.map(c => {
-      const count = sum.byCategory?.[c.key] || 0
-      return el('span', {
-        class: 'ev-legend-item' + (catFilter === c.key ? ' on' : ''),
-        onclick: () => { catFilter = catFilter === c.key ? 'all' : c.key; render() },
-      }, [
-        el('span', { class: `ev-dot ${c.cls}` }),
-        el('span', { text: `${c.label} ${count}` }),
-      ])
-    }))
-    const segs = CAT_META.map(c => ({ label: c.label, color: c.color, count: sum.byCategory?.[c.key] || 0 }))
-    return el('div', { class: 'ev-overview' }, [
-      el('div', { class: 'ev-overview-top' }, [stats, legend]),
-      makeStackedBar(segs, sum.total),
-    ])
-  }
-
-  function renderProcessCard(group, filteredPorts) {
-    const { el, Icons, bytes } = host
-    const isConfirm = confirmPid === group.pid
-    const actions = el('div', { class: 'port-proc-actions' }, [
-      group.workDir ? el('button', {
-        type: 'button', class: 'ev-mini-btn', title: `在文件浏览区打开：${group.workDir}`,
-        onclick: () => host.openInFiles(group.workDir),
-      }, [Icons.uiIcon('folderJump', 12), el('span', { text: '定位目录' })]) : null,
-      group.protected
-        ? el('span', { class: 'ev-badge prot', title: group.protectReason || '受保护进程' }, [
-            Icons.uiIcon('shield', 11), el('span', { text: '受保护' }),
-          ])
-        : el('button', {
-            type: 'button', class: 'ev-mini-btn danger', title: `结束进程 ${group.process} (PID ${group.pid})`,
-            onclick: () => { confirmPid = isConfirm ? null : group.pid; render() },
-          }, [Icons.uiIcon('stop', 12), el('span', { text: '结束进程' })]),
-    ])
-
-    const head = el('div', { class: 'port-proc-head' }, [
-      el('div', { class: 'port-proc-id' }, [
-        el('span', { class: `ev-badge ${group.category}`, text: CAT_LABEL[group.category] || group.category }),
-        el('span', { class: 'port-proc-name', text: group.process, title: group.exePath || group.process }),
-        el('span', { class: 'ev-badge', text: `PID ${group.pid}` }),
-        group.memBytes ? el('span', { class: 'ev-badge', text: bytes(group.memBytes) }) : null,
-        group.exposed ? el('span', { class: 'ev-badge warn', text: '全网卡暴露' }) : null,
-      ]),
-      actions,
-    ])
-
-    const chips = el('div', { class: 'port-chips' }, filteredPorts.map(p => {
-      const expText = p.exposure === 'exposed' ? p.addr : (p.exposure === 'local' ? '127.0.0.1' : p.addr)
-      const url = `http://127.0.0.1:${p.port}`
-      return el('span', { class: 'port-chip', title: `${p.proto} ${p.addr}:${p.port} · ${p.label}` }, [
-        el('span', { class: 'p-proto', text: p.proto }),
-        el('span', { class: 'p-num', text: `:${p.port}` }),
-        p.label ? el('span', { class: 'p-lbl', text: p.label }) : null,
-        el('span', { class: `p-exp ${p.exposure === 'exposed' ? 'exposed' : 'local'}`, text: expText }),
-        p.activeConns ? el('span', { class: 'p-lbl', text: `${p.activeConns}连` }) : null,
-        el('button', {
-          type: 'button', class: 'port-chip-btn', title: `复制 ${url}`,
-          onclick: ev => { ev.stopPropagation(); host.copyText(url, `已复制 ${url}`) },
-        }, [Icons.uiIcon('copy', 11)]),
-        p.proto === 'TCP' ? el('button', {
-          type: 'button', class: 'port-chip-btn', title: `在浏览器打开 ${url}`,
-          onclick: ev => {
-            ev.stopPropagation()
-            void host.call('ports.openUrl', { port: p.port })
-              .then(() => host.ok(`已尝试打开 ${url}`))
-              .catch(e => host.bad(e?.message || String(e)))
-          },
-        }, [Icons.uiIcon('externalLink', 11)]) : null,
-      ])
-    }))
-
-    const cmdLineText = group.cmdLine || group.exePath || ''
-    const confirmBar = isConfirm ? el('div', { class: 'ev-confirm-bar' }, [
-      el('span', { text: `确认强制结束 ${group.process}（PID ${group.pid}，占用 ${filteredPorts.length} 个端口）？` }),
-      el('div', { class: 'port-proc-actions' }, [
-        el('button', { type: 'button', class: 'ev-mini-btn', text: '取消', onclick: () => { confirmPid = null; render() } }),
-        el('button', { type: 'button', class: 'ev-mini-btn primary', text: '确认结束', onclick: () => void doKill(group.pid, group.process) }),
-      ]),
-    ]) : null
-
-    return el('div', { class: 'port-proc-card' }, [
-      head,
-      cmdLineText ? el('div', { class: 'port-cmd', text: cmdLineText, title: cmdLineText }) : null,
-      chips,
-      confirmBar,
-    ])
-  }
-
-  function renderPortsTable(filteredPorts) {
-    const { el, Icons } = host
-    const head = el('div', { class: 'port-table-head' }, [
-      el('span', { text: '端口' }),
-      el('span', { text: '协议' }),
-      el('span', { text: '类别 / 识别' }),
-      el('span', { text: '监听地址' }),
-      el('span', { text: '进程 (PID) / 命令行' }),
-      el('span', { text: '操作' }),
-    ])
-    const rows = filteredPorts.map(p => {
-      const url = `http://127.0.0.1:${p.port}`
-      return el('div', { class: 'port-table-row' }, [
-        el('span', { class: 'mono', text: `:${p.port}` }),
-        el('span', { class: 'ev-badge', text: p.proto }),
-        el('span', { class: 'ellipsis', title: p.label }, [
-          el('span', { class: `ev-badge ${p.category}`, text: p.label || CAT_LABEL[p.category] }),
-        ]),
-        el('span', { class: 'ellipsis', title: p.addr }, [
-          el('span', { class: `ev-badge ${p.exposure === 'exposed' ? 'warn' : 'ok'}`, text: p.addr }),
-        ]),
-        el('span', { class: 'ellipsis', text: `${p.process} (${p.pid})${p.cmdLine ? ' · ' + p.cmdLine : ''}`, title: p.cmdLine || p.exePath || p.process }),
-        el('span', { class: 'port-proc-actions' }, [
-          el('button', {
-            type: 'button', class: 'ev-mini-btn', title: `复制 ${url}`,
-            onclick: () => host.copyText(url, `已复制 ${url}`),
-          }, [Icons.uiIcon('copy', 11)]),
-          p.proto === 'TCP' ? el('button', {
-            type: 'button', class: 'ev-mini-btn', title: `浏览器打开 ${url}`,
-            onclick: () => void host.call('ports.openUrl', { port: p.port }).catch(e => host.bad(e?.message || String(e))),
-          }, [Icons.uiIcon('externalLink', 11)]) : null,
-          p.workDir ? el('button', {
-            type: 'button', class: 'ev-mini-btn', title: `定位目录：${p.workDir}`,
-            onclick: () => host.openInFiles(p.workDir),
-          }, [Icons.uiIcon('folderJump', 11)]) : null,
-          p.protected
-            ? el('span', { class: 'ev-badge prot', title: p.protectReason }, [Icons.uiIcon('shield', 11)])
-            : el('button', {
-                type: 'button', class: 'ev-mini-btn danger', title: `结束进程 PID ${p.pid}`,
-                onclick: () => {
-                  if (confirmPid === p.pid) void doKill(p.pid, p.process)
-                  else { confirmPid = p.pid; host.ok(`再次点击「确认」结束 ${p.process} (PID ${p.pid})`); render() }
-                },
-              }, [el('span', { text: confirmPid === p.pid ? '确认杀' : '结束' })]),
-        ]),
-      ])
-    })
-    return el('div', { class: 'ports-scroll' }, [head, ...rows])
-  }
-
-  function fillPortsList(listHost) {
-    const { el, clear } = host
-    clear(listHost)
-    if (!data) {
-      listHost.append(el('div', { class: 'ev-empty', text: loading ? '正在扫描本机占用端口与进程信息…' : '点击右上角「刷新」扫描本机端口' }))
-      return
-    }
-    const filteredPorts = (data.ports || []).filter(matchPort)
-    if (filteredPorts.length === 0) {
-      listHost.append(el('div', { class: 'ev-empty', text: '当前筛选条件下没有匹配的占用端口' }))
-      return
-    }
-    if (viewMode === 'table') {
-      listHost.append(renderPortsTable(filteredPorts))
-      return
-    }
-    const byPid = new Map()
-    for (const p of filteredPorts) {
-      if (!byPid.has(p.pid)) byPid.set(p.pid, [])
-      byPid.get(p.pid).push(p)
-    }
-    for (const g of (data.byProcess || [])) {
-      const gp = byPid.get(g.pid)
-      if (!gp || gp.length === 0) continue
-      listHost.append(renderProcessCard(g, gp))
-    }
-  }
-
-  // ================================================================ GitHub 桌面软件子视图逻辑
+  // ================================================================ GitHub 桌面软件视图逻辑
 
   function recomputeAppsSummary() {
     if (!appsData || !Array.isArray(appsData.apps)) return
@@ -528,6 +268,8 @@
 
   function openForm(app = null) {
     formOpen = true
+    formError = ''
+    formAdvanced = false
     if (app) {
       formDraft = {
         id: app.id || '',
@@ -547,17 +289,27 @@
   }
 
   async function submitForm(ev) {
-    if (ev) ev.preventDefault()
+    if (ev && typeof ev.preventDefault === 'function') ev.preventDefault()
     if (formSaving) return
+    formError = ''
+    const trimmedExe = String(formDraft.exePath || '').trim()
+    const trimmedDir = String(formDraft.dirPath || '').trim()
+    const trimmedRepo = String(formDraft.repo || '').trim()
+    if (!trimmedExe && !trimmedDir && !trimmedRepo) {
+      formError = '请指定可执行文件 (.exe) 或其所在目录'
+      render()
+      return
+    }
     formSaving = true
     render()
     try {
-      const res = await host.call('ghApps.save', formDraft)
+      const res = await host.call('ghApps.save', { ...formDraft })
       appsData = res
       const savedId = res.savedId
       formOpen = false
+      formError = ''
       formDraft = emptyDraft()
-      host.ok('已保存 GitHub 软件条目')
+      host.ok('已保存软件配置')
       render()
       // 保存后如果填了仓库且尚无检查记录，自动帮用户查一次最新版本
       const saved = (appsData.apps || []).find(a => a.id === savedId)
@@ -565,7 +317,8 @@
         void checkOneApp(saved, true)
       }
     } catch (e) {
-      host.bad(e?.message || String(e))
+      formError = e?.message || String(e)
+      host.bad(formError)
     } finally {
       formSaving = false
       render()
@@ -622,42 +375,26 @@
   function renderAppForm() {
     const { el, Icons } = host
     const isEdit = !!formDraft.id
+    const onEnterSave = ev => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault()
+        void submitForm()
+      }
+    }
     const field = (label, inputNode) => el('label', { class: 'gh-field' }, [
       el('span', { class: 'gh-field-lbl', text: label }),
       inputNode,
     ])
 
     const nameIn = el('input', {
-      type: 'text', class: 'gh-input', value: formDraft.name, placeholder: '留空自动根据 .exe / 仓库命名',
-      oninput: ev => { formDraft.name = ev.target.value },
-    })
-    const repoIn = el('input', {
-      type: 'text', class: 'gh-input mono', value: formDraft.repo, placeholder: 'owner/repo 或 https://github.com/owner/repo',
-      oninput: ev => { formDraft.repo = ev.target.value },
+      type: 'text', class: 'gh-input', value: formDraft.name, placeholder: '软件名称（留空自动根据 .exe 命名）',
+      oninput: ev => { formDraft.name = ev.target.value; formError = '' },
+      onkeydown: onEnterSave,
     })
     const exeIn = el('input', {
-      type: 'text', class: 'gh-input mono', value: formDraft.exePath, placeholder: '例如 F:\\Atoll\\Atoll.exe',
-      oninput: ev => { formDraft.exePath = ev.target.value },
-    })
-    const dirIn = el('input', {
-      type: 'text', class: 'gh-input mono', value: formDraft.dirPath, placeholder: '留空自动取 .exe 所在目录',
-      oninput: ev => { formDraft.dirPath = ev.target.value },
-    })
-    const argsIn = el('input', {
-      type: 'text', class: 'gh-input mono', value: formDraft.args, placeholder: '可选启动参数，例如 --minimized',
-      oninput: ev => { formDraft.args = ev.target.value },
-    })
-    const verIn = el('input', {
-      type: 'text', class: 'gh-input mono', value: formDraft.localVersionOverride, placeholder: '留空自动读取 .exe 版本号',
-      oninput: ev => { formDraft.localVersionOverride = ev.target.value },
-    })
-    const tagPrefixIn = el('input', {
-      type: 'text', class: 'gh-input mono', value: formDraft.tagPrefix, placeholder: '多组件仓库按前缀过滤 Tag，如 timbre-',
-      oninput: ev => { formDraft.tagPrefix = ev.target.value },
-    })
-    const preCb = el('input', {
-      type: 'checkbox', checked: formDraft.includePrerelease,
-      onchange: ev => { formDraft.includePrerelease = !!ev.target.checked },
+      type: 'text', class: 'gh-input mono', value: formDraft.exePath, placeholder: '指定 .exe 完整路径或所在目录，如 F:\\ZeQi\\ZeQi.exe',
+      oninput: ev => { formDraft.exePath = ev.target.value; formError = '' },
+      onkeydown: onEnterSave,
     })
 
     const exeRow = el('div', { class: 'gh-input-row' }, [
@@ -668,52 +405,173 @@
           const picked = await host.pickFileDialog('选择桌面端软件可执行文件 (.exe)')
           if (picked) {
             formDraft.exePath = picked
-            if (!formDraft.dirPath) {
-              const i = Math.max(picked.lastIndexOf('\\'), picked.lastIndexOf('/'))
-              if (i > 0) formDraft.dirPath = picked.slice(0, i)
+            const i = Math.max(picked.lastIndexOf('\\'), picked.lastIndexOf('/'))
+            if (i > 0) formDraft.dirPath = picked.slice(0, i)
+            if (!formDraft.name) {
+              const base = i >= 0 ? picked.slice(i + 1) : picked
+              formDraft.name = base.replace(/\.(exe|lnk)$/i, '')
             }
+            formError = ''
             render()
           }
         },
       }, [Icons.uiIcon('folderOpen', 11), el('span', { text: '选 .exe' })]) : null,
-    ])
-
-    const dirRow = el('div', { class: 'gh-input-row' }, [
-      dirIn,
       host.pickFolderDialog ? el('button', {
-        type: 'button', class: 'ev-mini-btn', title: '弹出系统文件夹选择器',
+        type: 'button', class: 'ev-mini-btn', title: '选择软件目录（保存时自动识别目录内主 .exe）',
         onclick: async () => {
-          const picked = await host.pickFolderDialog(formDraft.dirPath || '', '选择软件所在目录')
-          if (picked) { formDraft.dirPath = picked; render() }
+          const picked = await host.pickFolderDialog(formDraft.dirPath || formDraft.exePath || '', '选择软件所在目录')
+          if (picked) {
+            formDraft.exePath = picked
+            formDraft.dirPath = picked
+            if (!formDraft.name) {
+              const trimmed = picked.replace(/[\\/]+$/, '')
+              const i = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'))
+              if (i >= 0) formDraft.name = trimmed.slice(i + 1)
+            }
+            formError = ''
+            render()
+          }
         },
-      }, [Icons.uiIcon('folderOpen', 11), el('span', { text: '选目录' })]) : null,
+      }, [Icons.uiIcon('folderJump', 11), el('span', { text: '选目录' })]) : null,
     ])
 
-    return el('form', { class: 'gh-form-card', onsubmit: submitForm }, [
+    let advSection = null
+    if (formAdvanced) {
+      const repoIn = el('input', {
+        type: 'text', class: 'gh-input mono', value: formDraft.repo, placeholder: '可选：owner/repo 或 GitHub 链接（用于查更新）',
+        oninput: ev => { formDraft.repo = ev.target.value; formError = '' },
+        onkeydown: onEnterSave,
+      })
+      const dirIn = el('input', {
+        type: 'text', class: 'gh-input mono', value: formDraft.dirPath, placeholder: '可选：留空自动取 .exe 所在目录',
+        oninput: ev => { formDraft.dirPath = ev.target.value; formError = '' },
+        onkeydown: onEnterSave,
+      })
+      const argsIn = el('input', {
+        type: 'text', class: 'gh-input mono', value: formDraft.args, placeholder: '可选启动参数，例如 --minimized',
+        oninput: ev => { formDraft.args = ev.target.value },
+        onkeydown: onEnterSave,
+      })
+      const verIn = el('input', {
+        type: 'text', class: 'gh-input mono', value: formDraft.localVersionOverride, placeholder: '留空自动读取 .exe 版本号',
+        oninput: ev => { formDraft.localVersionOverride = ev.target.value },
+        onkeydown: onEnterSave,
+      })
+      const tagPrefixIn = el('input', {
+        type: 'text', class: 'gh-input mono', value: formDraft.tagPrefix, placeholder: '多组件仓库按前缀过滤 Tag，如 timbre-',
+        oninput: ev => { formDraft.tagPrefix = ev.target.value },
+        onkeydown: onEnterSave,
+      })
+      const preCb = el('input', {
+        type: 'checkbox', checked: formDraft.includePrerelease,
+        onchange: ev => { formDraft.includePrerelease = !!ev.target.checked },
+      })
+      advSection = el('div', { class: 'gh-adv-box' }, [
+        el('div', { class: 'gh-form-grid' }, [
+          field('GitHub 仓库（可选，填了才检查新版本）', repoIn),
+          field('软件目录（可选）', dirIn),
+          field('启动参数（可选）', argsIn),
+          field('本地版本覆盖（可选）', verIn),
+          field('Release Tag 前缀过滤（可选）', tagPrefixIn),
+        ]),
+        el('label', { class: 'gh-check-lbl' }, [preCb, el('span', { text: '包含预发布版 (Pre-release / RC / Beta)' })]),
+      ])
+    }
+
+    // 注意：Atoll 宿主沙箱 iframe 仅开放 allow-scripts（未开 allow-forms），
+    // <form> + <button type="submit"> 会被浏览器静默拦截导致点击「保存」无反应，
+    // 因此这里使用 div 容器 + type="button" onclick 显式触发保存。
+    return el('div', { class: 'gh-form-card', role: 'region', 'aria-label': isEdit ? '编辑软件配置' : '添加桌面端软件' }, [
       el('div', { class: 'gh-form-head' }, [
-        el('strong', { text: isEdit ? `编辑软件：${formDraft.name || formDraft.id}` : '添加 GitHub 桌面端软件' }),
-        el('button', { type: 'button', class: 'ev-mini-btn', onclick: () => { formOpen = false; render() } }, [Icons.uiIcon('close', 11)]),
+        el('strong', { text: isEdit ? `编辑软件：${formDraft.name || formDraft.id}` : '添加软件（只需填写名称与 EXE 路径/目录）' }),
+        el('button', { type: 'button', class: 'ev-mini-btn', onclick: () => { formOpen = false; formError = ''; render() } }, [Icons.uiIcon('close', 11)]),
       ]),
       el('div', { class: 'gh-form-grid' }, [
         field('软件名称', nameIn),
-        field('GitHub 仓库 (owner/repo 或链接)', repoIn),
-        field('本地可执行文件 (.exe)', exeRow),
-        field('软件目录', dirRow),
-        field('启动参数（可选）', argsIn),
-        field('本地版本覆盖（可选）', verIn),
-        field('Release Tag 前缀过滤（可选）', tagPrefixIn),
+        field('EXE 文件或所在目录', exeRow),
       ]),
+      advSection,
+      formError ? el('div', { class: 'gh-form-err', role: 'alert', text: formError }) : null,
       el('div', { class: 'gh-form-foot' }, [
-        el('label', { class: 'gh-check-lbl' }, [preCb, el('span', { text: '包含预发布版 (Pre-release / RC / Beta)' })]),
+        el('button', {
+          type: 'button', class: 'ev-mini-btn',
+          text: formAdvanced ? '收起高级选项 ▴' : '高级选项（GitHub 仓库 / 参数 / 版本）▾',
+          onclick: () => { formAdvanced = !formAdvanced; render() },
+        }),
         el('div', { class: 'port-proc-actions' }, [
-          el('button', { type: 'button', class: 'ev-mini-btn', text: '取消', onclick: () => { formOpen = false; render() } }),
-          el('button', { type: 'submit', class: 'ev-mini-btn primary', disabled: formSaving, text: formSaving ? '保存中…' : '保存' }),
+          el('button', { type: 'button', class: 'ev-mini-btn', text: '取消', onclick: () => { formOpen = false; formError = ''; render() } }),
+          el('button', {
+            type: 'button', class: 'ev-mini-btn primary', disabled: formSaving,
+            text: formSaving ? '保存中…' : '保存',
+            onclick: () => void submitForm(),
+          }),
         ]),
       ]),
     ])
   }
 
+  // 暂存栏未收起时的简略卡片：只显示项目名、GitHub 仓库、启动和关闭
+  function renderCompactAppCard(app) {
+    const { el, Icons } = host
+    const isClosing = closingIds.has(app.id)
+    const isConfirmClose = confirmCloseId === app.id
+
+    const info = el('div', { class: 'gh-compact-info' }, [
+      el('div', { class: 'gh-compact-title' }, [
+        el('span', { class: 'gh-run-dot ' + (app.running ? 'on' : 'off'), title: app.running ? '运行中' : '未运行' }),
+        el('span', { class: 'port-proc-name', text: app.name, title: app.name }),
+      ]),
+      app.repo
+        ? el('button', {
+            type: 'button', class: 'gh-repo-link gh-compact-repo',
+            title: `打开 GitHub 仓库：https://github.com/${app.repo}`,
+            onclick: () => void doOpenWebUrl(app.repoUrl),
+          }, [Icons.uiIcon('github', 11), el('span', { text: app.repo })])
+        : el('span', { class: 'gh-compact-norepo', text: '未绑定 GitHub 仓库' }),
+    ])
+
+    const actions = el('div', { class: 'gh-compact-actions' }, [
+      el('button', {
+        type: 'button',
+        class: 'ev-mini-btn' + (!app.running && app.exeExists ? ' primary' : ''),
+        disabled: !app.exeExists,
+        title: !app.exeExists ? '可执行文件不存在' : (app.running ? `再次拉起 ${app.name}` : `启动 ${app.name}`),
+        onclick: () => void doLaunchApp(app),
+      }, [Icons.uiIcon('play', 11), el('span', { text: '启动' })]),
+      app.protectedClose
+        ? el('button', {
+            type: 'button', class: 'ev-mini-btn', disabled: true,
+            title: app.protectReason || '受保护进程，禁止直接关闭',
+          }, [Icons.uiIcon('shield', 11), el('span', { text: '关闭' })])
+        : el('button', {
+            type: 'button',
+            class: 'ev-mini-btn danger',
+            disabled: !app.running || isClosing,
+            title: !app.running ? `${app.name} 当前未运行` : `关闭 ${app.name}`,
+            onclick: () => {
+              confirmRemoveId = null
+              confirmCloseId = isConfirmClose ? null : app.id
+              render()
+            },
+          }, [Icons.uiIcon('stop', 11), el('span', { text: isClosing ? '关闭中…' : '关闭' })]),
+    ])
+
+    const confirmCloseBar = isConfirmClose ? el('div', { class: 'ev-confirm-bar' }, [
+      el('span', { text: `确认关闭「${app.name}」？` }),
+      el('div', { class: 'port-proc-actions' }, [
+        el('button', { type: 'button', class: 'ev-mini-btn', text: '取消', onclick: () => { confirmCloseId = null; render() } }),
+        el('button', { type: 'button', class: 'ev-mini-btn primary', text: '确认关闭', onclick: () => void doCloseApp(app) }),
+      ]),
+    ]) : null
+
+    return el('div', { class: 'port-proc-card gh-app-card gh-compact-card' }, [
+      el('div', { class: 'gh-compact-row' }, [info, actions]),
+      confirmCloseBar,
+    ])
+  }
+
   function renderAppCard(app) {
+    if (compactMode) return renderCompactAppCard(app)
     const { el, Icons, bytes } = host
     const isChecking = checkingIds.has(app.id)
     const isClosing = closingIds.has(app.id)
@@ -902,93 +760,6 @@
 
   // ================================================================ 统一渲染入口
 
-  function renderSubviewHeader() {
-    const { el, Icons } = host
-    const portCount = data?.summary?.total ?? null
-    const appCount = appsData?.summary?.total ?? null
-    const updCount = appsData?.summary?.updates ?? 0
-
-    return el('div', { class: 'gh-subbar' }, [
-      el('div', { class: 'gh-subtabs', role: 'tablist', 'aria-label': '端口页子视图' }, [
-        el('button', {
-          type: 'button', role: 'tab', 'aria-selected': String(subview === 'ports'),
-          class: 'gh-subtab' + (subview === 'ports' ? ' on' : ''),
-          onclick: () => switchSubview('ports'),
-        }, [
-          Icons.uiIcon('network', 13),
-          el('span', { text: '本机占用端口' }),
-          portCount !== null ? el('span', { class: 'gh-sub-count', text: String(portCount) }) : null,
-        ]),
-        el('button', {
-          type: 'button', role: 'tab', 'aria-selected': String(subview === 'apps'),
-          class: 'gh-subtab' + (subview === 'apps' ? ' on' : ''),
-          onclick: () => switchSubview('apps'),
-        }, [
-          Icons.uiIcon('github', 13),
-          el('span', { text: 'GitHub 桌面软件' }),
-          appCount !== null ? el('span', { class: 'gh-sub-count', text: String(appCount) }) : null,
-          updCount > 0 ? el('span', { class: 'gh-sub-upd', text: `${updCount} 更新` }) : null,
-        ]),
-      ]),
-      el('span', {
-        class: 'gh-sub-hint',
-        text: subview === 'apps'
-          ? '跟踪从 GitHub 部署的桌面端软件：运行状态、新版本检测、自选启动与目录定位'
-          : '实时监控本机 TCP/UDP 端口占用、进程路径与安全结束',
-      }),
-    ])
-  }
-
-  function renderPortsView() {
-    const { el, Icons } = host
-    const searchInput = el('input', {
-      type: 'search', value: query, placeholder: '搜索端口 / 进程 / 命令行 / 服务名…',
-      'aria-label': '搜索占用端口',
-      oninput: ev => { query = ev.target.value; renderListOnly() },
-    })
-    const toolbar = el('div', { class: 'ev-bar' }, [
-      el('div', { class: 'ev-search' }, [
-        el('span', { class: 'ev-search-ico' }, [Icons.uiIcon('search', 13)]),
-        searchInput,
-      ]),
-      el('div', { class: 'ev-pills' }, [
-        el('button', { type: 'button', class: 'ev-pill' + (catFilter === 'all' ? ' on' : ''), text: '全部', onclick: () => { catFilter = 'all'; render() } }),
-        ...CAT_META.map(c => el('button', {
-          type: 'button',
-          class: 'ev-pill' + (catFilter === c.key ? ' on' : ''),
-          onclick: () => { catFilter = catFilter === c.key ? 'all' : c.key; render() },
-        }, [el('span', { class: `ev-dot ${c.cls}` }), el('span', { text: c.label })])),
-      ]),
-      el('button', {
-        type: 'button', class: 'ev-pill' + (onlyTcp ? ' on' : ''), text: onlyTcp ? '仅 TCP' : 'TCP+UDP',
-        title: '切换仅看 TCP 监听或包含 UDP 绑定',
-        onclick: () => { onlyTcp = !onlyTcp; render() },
-      }),
-      el('button', {
-        type: 'button', class: 'ev-pill' + (onlyExposed ? ' on' : ''), text: '仅对外暴露',
-        title: '只看监听在 0.0.0.0 / :: 的端口',
-        onclick: () => { onlyExposed = !onlyExposed; render() },
-      }),
-      el('div', { class: 'segmented', role: 'group', 'aria-label': '视图模式' }, [
-        el('button', { type: 'button', 'aria-pressed': String(viewMode === 'process'), text: '进程分组', onclick: () => { viewMode = 'process'; render() } }),
-        el('button', { type: 'button', 'aria-pressed': String(viewMode === 'table'), text: '端口列表', onclick: () => { viewMode = 'table'; render() } }),
-      ]),
-      el('button', {
-        type: 'button', class: 'ev-pill' + (autoRefresh ? ' on' : ''),
-        text: autoRefresh ? '自动 5s: 开' : '自动刷新',
-        onclick: () => setAutoRefresh(!autoRefresh),
-      }),
-      el('button', {
-        type: 'button', class: 'compact', disabled: loading,
-        onclick: () => void refreshPorts(false),
-      }, [Icons.uiIcon('refresh', 13), el('span', { text: loading ? '扫描中…' : '刷新' })]),
-    ])
-
-    const listHost = el('div', { id: 'ports-list-host', class: 'ports-scroll' })
-    root.append(toolbar, renderPortsOverview(), listHost)
-    fillPortsList(listHost)
-  }
-
   function renderAppsView() {
     const { el, Icons } = host
     const searchInput = el('input', {
@@ -1034,10 +805,26 @@
       }, [Icons.uiIcon('refresh', 13), el('span', { text: appsLoading ? '刷新中…' : '刷新' })]),
     ])
 
-    const listHost = el('div', { id: 'gh-apps-list-host', class: 'ports-scroll' })
-    root.append(toolbar, renderAppsOverview())
-    if (formOpen) root.append(renderAppForm())
-    root.append(listHost)
+    const listHost = el('div', { id: 'gh-apps-list-host', class: 'ports-scroll' + (compactMode ? ' gh-compact-list' : '') })
+    if (compactMode) {
+      const compactBar = el('div', { class: 'ev-bar gh-compact-bar' }, [
+        el('div', { class: 'ev-search' }, [
+          el('span', { class: 'ev-search-ico' }, [Icons.uiIcon('search', 13)]),
+          searchInput,
+        ]),
+        el('span', { class: 'gh-compact-hint', text: '简略视图 · 收起暂存栏查看完整管理' }),
+        el('button', {
+          type: 'button', class: 'compact', disabled: appsLoading,
+          title: '刷新运行状态',
+          onclick: () => void refreshApps(false),
+        }, [Icons.uiIcon('refresh', 13)]),
+      ])
+      root.append(compactBar, listHost)
+    } else {
+      root.append(toolbar, renderAppsOverview())
+      if (formOpen) root.append(renderAppForm())
+      root.append(listHost)
+    }
     fillAppsList(listHost)
   }
 
@@ -1045,43 +832,42 @@
     if (!root || !host) return
     const { clear } = host
     clear(root)
-    root.append(renderSubviewHeader())
-    if (subview === 'apps') renderAppsView()
-    else renderPortsView()
+    renderAppsView()
   }
 
   function renderListOnly() {
-    if (subview === 'apps') {
-      const listHost = document.getElementById('gh-apps-list-host')
-      if (listHost) fillAppsList(listHost)
-    } else {
-      const listHost = document.getElementById('ports-list-host')
-      if (listHost) fillPortsList(listHost)
-    }
+    const listHost = document.getElementById('gh-apps-list-host')
+    if (listHost) fillAppsList(listHost)
   }
 
   window.FmPortsUI = Object.freeze({
     init(container, hostApi) {
       root = container
       host = hostApi
+      if (hostApi && typeof hostApi.isStashCollapsed === 'function') {
+        compactMode = !hostApi.isStashCollapsed()
+      }
+    },
+    setCompactMode(next) {
+      const want = !!next
+      if (compactMode === want) return
+      compactMode = want
+      if (active) render()
+    },
+    setInitialSubview() {
+      // GitHub 抽屉仅保留桌面端软件管理视图
     },
     activate() {
       active = true
-      // 激活端口页时同时拉起当前子视图和后台另一侧的计数，让双子视图角标即时可见
-      if (subview === 'apps') {
-        if (!appsData) void refreshApps(false)
-        else render()
-        if (!data) void refreshPorts(true)
-      } else {
-        if (!data) void refreshPorts(false)
-        else render()
-        if (!appsData) void refreshApps(true)
+      if (host && typeof host.isStashCollapsed === 'function') {
+        compactMode = !host.isStashCollapsed()
       }
+      if (!appsData) void refreshApps(false)
+      else render()
       if (autoRefresh && !timer) {
         timer = setInterval(() => {
           if (!active) return
-          if (subview === 'ports') void refreshPorts(true)
-          else void refreshApps(true)
+          void refreshApps(true)
         }, 5000)
       }
     },
@@ -1089,6 +875,6 @@
       active = false
       if (timer) { clearInterval(timer); timer = null }
     },
-    refresh: () => (subview === 'apps' ? refreshApps(false) : refreshPorts(false)),
+    refresh: () => refreshApps(false),
   })
 })()

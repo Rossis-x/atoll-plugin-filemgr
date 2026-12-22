@@ -86,6 +86,14 @@
     stashCollapsed: false,
     tabs: [],
     activeTabId: 0,
+    // 方案 A 全盘索引 + 4 项重建状态
+    drives: [],
+    activeDrive: '',
+    wholeDisk: false,
+    indexStatus: null,
+    previewDir: null,
+    wholeDiskTotal: 0,
+    wholeDiskElapsed: 0,
   }
   let filterSeq = 0
   let browseRenderKey = ''
@@ -266,6 +274,12 @@
     const head = $('browse-head')
     if (head) {
       head.hidden = !state.path || state.viewMode === 'grid'
+      const headUp = $('browse-head-up')
+      if (headUp) {
+        const up = upTarget()
+        headUp.disabled = !up
+        headUp.title = up ? `返回上一级 (${up})` : '已在磁盘根目录'
+      }
       for (const btn of head.querySelectorAll('button[data-sort]')) {
         const on = btn.dataset.sort === state.sortKey
         btn.classList.toggle('on', on)
@@ -288,90 +302,129 @@
     }
   }
 
-  function tabLabelOf(p) {
-    if (!p) return '新标签'
-    const clean = String(p).replace(/[\\/]+$/, '')
-    const parts = clean.split(/[\\/]/).filter(Boolean)
-    return parts.length ? parts[parts.length - 1] : clean
+  let indexPollTimer = null
+
+  function driveLetterOf(p) {
+    const m = /^([A-Za-z]):/.exec(String(p || ''))
+    return m ? m[1].toUpperCase() : ''
   }
 
   function syncActiveTab(p) {
-    if (!p) return
-    if (!state.tabs.length) {
-      const id = ++tabSeq
-      state.tabs.push({ id, path: p, label: tabLabelOf(p) })
-      state.activeTabId = id
-    } else {
-      const cur = state.tabs.find(t => t.id === state.activeTabId) || state.tabs[0]
-      cur.path = p
-      cur.label = tabLabelOf(p)
-      state.activeTabId = cur.id
+    if (p) {
+      const drv = driveLetterOf(p)
+      if (drv) state.activeDrive = drv
     }
-    drawTabs()
+    drawDriveBar()
   }
 
-  function drawTabs() {
-    const box = $('browse-tabs-list')
-    if (!box) return
-    clear(box)
-    const canClose = state.tabs.length > 1
-    for (const tab of state.tabs) {
-      const active = tab.id === state.activeTabId
-      const closeBtn = canClose ? el('span', {
-        class: 'tab-close', role: 'button', tabindex: '0', title: '关闭标签页', 'aria-label': '关闭标签页',
-        onclick: ev => { ev.stopPropagation(); closeTab(tab.id) },
-        onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); closeTab(tab.id) } },
-      }, [Icons.uiIcon('close', 11)]) : null
-      box.append(el('button', {
+  function drawDriveBar() {
+    const bar = $('drive-bar')
+    if (!bar) return
+    clear(bar)
+    const status = state.indexStatus
+    const volMap = new Map((status && Array.isArray(status.volumes) ? status.volumes : []).map(v => [v.letter, v]))
+
+    // 直接展示本机所有盘符（已移除「全部磁盘」按钮；顶栏搜索仍默认检索全盘索引）
+    const drives = state.drives.length
+      ? state.drives
+      : state.roots
+          .filter(r => /^[A-Za-z]:\\?$/.test(r.path))
+          .map(r => ({ letter: r.path[0].toUpperCase(), root: r.path.endsWith('\\') ? r.path : r.path + '\\', label: '', totalBytes: 0, freeBytes: 0 }))
+
+    for (const drv of drives) {
+      const active = !state.wholeDisk && state.activeDrive === drv.letter
+      const v = volMap.get(drv.letter)
+      const usedPct = drv.totalBytes > 0
+        ? Math.min(100, Math.max(0, Math.round(((drv.totalBytes - drv.freeBytes) / drv.totalBytes) * 100)))
+        : 0
+      const label = drv.label ? `${drv.letter}: ${drv.label}` : `${drv.letter}:\\`
+      const freeTxt = drv.totalBytes > 0 ? `余 ${bytes(drv.freeBytes)}` : (v && v.indexedCount ? `${v.indexedCount.toLocaleString()}项` : '')
+      bar.append(el('button', {
         type: 'button',
         role: 'tab',
-        'aria-selected': active ? 'true' : 'false',
-        class: 'browse-tab' + (active ? ' active' : ''),
-        title: tab.path || tab.label,
-        onclick: guard(() => switchTab(tab.id)),
-        onauxclick: ev => { if (ev.button === 1 && state.tabs.length > 1) { ev.preventDefault(); closeTab(tab.id) } },
+        'aria-selected': String(active),
+        class: 'drive-chip' + (active ? ' active' : ''),
+        title: `${drv.root}${drv.label ? ` (${drv.label})` : ''}${drv.totalBytes ? `\n可用 ${bytes(drv.freeBytes)} / 总计 ${bytes(drv.totalBytes)}` : ''}${v ? `\n已索引 ${v.indexedCount.toLocaleString()} 项` : ''}`,
+        onclick: guard(async () => {
+          state.activeDrive = drv.letter
+          await openDir(drv.root)
+        }),
       }, [
-        el('span', { class: 'tab-ico' }, [Icons.fileIcon(tab.label, true, 13)]),
-        el('span', { class: 'tab-label', text: tab.label }),
-        closeBtn,
+        el('span', { class: 'drive-ico' }, [Icons.uiIcon('hardDrive', 13)]),
+        el('span', { class: 'drive-name', text: label }),
+        freeTxt ? el('span', { class: 'drive-meta', text: freeTxt }) : null,
+        drv.totalBytes > 0
+          ? el('span', { class: 'drive-meter' }, [el('span', { class: 'drive-meter-fill', style: `width:${usedPct}%` })])
+          : null,
       ].filter(Boolean)))
     }
-    const newBtn = $('btn-new-tab')
-    if (newBtn) newBtn.disabled = state.tabs.length >= MAX_TABS
   }
 
-  async function switchTab(id) {
-    if (id === state.activeTabId) return
-    const tab = state.tabs.find(t => t.id === id)
-    if (!tab) return
-    state.activeTabId = id
-    drawTabs()
-    if (tab.path) await openDir(tab.path)
+  async function pollIndexStatus() {
+    try {
+      const row = await call('index.status')
+      if (row && row.status) {
+        state.indexStatus = row.status
+        drawDriveBar()
+        if (state.wholeDisk && !state.entries.length && row.status.totalIndexed > 0) {
+          await loadWholeDisk({ silent: true })
+        }
+      }
+    } catch { /* 侧车暂未就绪时静默忽略 */ }
   }
 
-  function createTab() {
-    if (state.tabs.length >= MAX_TABS) return
-    const target = state.path || state.home || state.roots[0]?.path || ''
-    const id = ++tabSeq
-    state.tabs.push({ id, path: target, label: tabLabelOf(target) })
-    state.activeTabId = id
-    drawTabs()
-    if (target && target !== state.path) guard(() => openDir(target))()
-  }
-
-  function closeTab(id) {
-    if (state.tabs.length <= 1) return
-    const idx = state.tabs.findIndex(t => t.id === id)
-    if (idx < 0) return
-    state.tabs.splice(idx, 1)
-    if (state.activeTabId === id) {
-      const next = state.tabs[Math.max(0, idx - 1)] || state.tabs[0]
-      state.activeTabId = next.id
-      drawTabs()
-      if (next.path && next.path !== state.path) guard(() => openDir(next.path))()
-    } else {
-      drawTabs()
+  async function loadWholeDisk(opts = {}) {
+    state.wholeDisk = true
+    state.path = null
+    state.parent = null
+    state.file = null
+    state.previewDir = null
+    state.browseSel.clear()
+    if ($('browse-sel-bar')) $('browse-sel-bar').hidden = true
+    clearFilterCache()
+    const queryText = ($('search-input') && $('search-input').value.trim()) || ''
+    const sortMap = { name: 'name', size: 'size', mtime: 'mtime', type: 'name' }
+    const catMap = { all: null, dir: 'dir', image: 'image', doc: 'doc', code: 'code', archive: 'archive' }
+    try {
+      const res = await call('index.search', {
+        text: queryText,
+        drive: state.activeDrive === 'ALL' ? null : state.activeDrive,
+        category: catMap[state.filter] || null,
+        showHidden: state.showHidden,
+        sortBy: queryText ? 'score' : (sortMap[state.sortKey] || 'mtime'),
+        sortDir: state.sortDir >= 0 ? 'asc' : 'desc',
+        offset: 0,
+        limit: 260,
+      })
+      state.entries = (res.hits || []).map(h => ({
+        name: h.name,
+        path: h.path,
+        isDir: !!h.isDir,
+        size: Number(h.size) || 0,
+        mtime: Number(h.mtimeMs) || 0,
+        ext: h.isDir ? '' : extOf(h.name),
+        relDir: h.parent || '',
+      }))
+      state.wholeDiskTotal = res.totalMatched || state.entries.length
+      state.wholeDiskElapsed = res.elapsedMs || 0
+      if (!opts.silent) {
+        say(queryText
+          ? `全盘命中 ${(res.totalMatched || 0).toLocaleString()} 项 · ${res.elapsedMs || 0}ms`
+          : `全盘索引 ${(res.totalIndexed || 0).toLocaleString()} 项 · ${res.elapsedMs || 0}ms`)
+      }
+    } catch {
+      // 侧车未就绪时回退到首个盘符根目录，保证界面立即可用
+      const firstDrive = (state.drives[0] && state.drives[0].root) || (state.roots.find(r => /^[A-Za-z]:\\?$/.test(r.path))?.path) || state.home
+      if (firstDrive) {
+        await openDir(firstDrive)
+        return
+      }
+      state.entries = []
     }
+    drawDriveBar()
+    drawSide()
+    drawCrumbs()
+    drawDir()
   }
 
   function clearFilterCache() {
@@ -384,6 +437,11 @@
   }
 
   async function runCategoryFilter(category) {
+    if (state.wholeDisk) {
+      clearFilterCache()
+      await loadWholeDisk()
+      return
+    }
     if (!state.path || !RECURSIVE_FILTERS.has(category)) {
       clearFilterCache()
       drawBrowse()
@@ -423,7 +481,9 @@
   function syncBrowseActive({ ensureVisible = false, block = 'nearest' } = {}) {
     const list = $('browse-list')
     if (!list) return
-    const activePath = state.file && state.file.path ? state.file.path.toLowerCase() : ''
+    const activePath = state.previewDir
+      ? state.previewDir.toLowerCase()
+      : (state.file && state.file.path ? state.file.path.toLowerCase() : '')
     let hit = null
     for (const row of list.querySelectorAll('.row[data-path]')) {
       const on = !!activePath && (row.dataset.path || '').toLowerCase() === activePath
@@ -439,7 +499,13 @@
   // 左栏 = 文件夹浏览器（双栏时）。渲染当前目录的条目，支持列表与网格双视图。
   function drawBrowse() {
     const crumbs = clear($('browse-crumbs'))
-    if (state.path) {
+    if (state.wholeDisk) {
+      const q = ($('search-input') && $('search-input').value.trim()) || ''
+      crumbs.append(el('span', {
+        class: 'whole-crumb',
+        text: q ? `全盘搜索「${q}」` : '全部磁盘 · 方案 A 全盘索引（点击盘符可进入对应磁盘）',
+      }))
+    } else if (state.path) {
       const root = state.roots.find(r => state.path.toLowerCase().startsWith(r.path.toLowerCase()))
       const base = root ? root.path : state.path
       crumbs.append(el('button', { type: 'button', onclick: guard(() => openDir(base)) }, root ? (root.label || base) : base))
@@ -451,11 +517,11 @@
         crumbs.append(el('button', { type: 'button', onclick: guard(() => openDir(target)) }, part))
       }
     } else {
-      crumbs.append(el('span', { text: '选择一个位置' }))
+      crumbs.append(el('span', { text: '选择一个磁盘或位置' }))
     }
 
     const listEl = $('browse-list')
-    const nextKey = `${state.path || ''}|${state.filter}|${state.viewMode}`
+    const nextKey = `${state.wholeDisk ? 'WHOLE' : (state.path || '')}|${state.filter}|${state.viewMode}`
     const keepScroll = browseRenderKey === nextKey
     const savedScrollTop = keepScroll ? listEl.scrollTop : 0
     browseRenderKey = nextKey
@@ -466,11 +532,13 @@
     thumbQueue.length = 0
 
     // 先按「隐藏项」与「类型胶囊」过滤，再按当前排序键排。目录永远排在最前面。
-    const baseRows = state.entries.filter(e => state.showHidden || !isHiddenEntry(e))
-    const isRecCat = RECURSIVE_FILTERS.has(state.filter)
+    const baseRows = state.wholeDisk
+      ? state.entries
+      : state.entries.filter(e => state.showHidden || !isHiddenEntry(e))
+    const isRecCat = !state.wholeDisk && RECURSIVE_FILTERS.has(state.filter)
     const hasRecResult = isRecCat && state.filterPath === state.path && Array.isArray(state.filterEntries)
     const rows = (
-      state.filter === 'all'
+      state.wholeDisk || state.filter === 'all'
         ? baseRows
         : hasRecResult
           ? state.filterEntries
@@ -478,21 +546,25 @@
     ).slice()
     const dir = state.sortDir
     const key = state.sortKey
-    rows.sort((a, b) => {
-      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
-      let r = 0
-      if (key === 'name') r = String(a.name).localeCompare(String(b.name), 'zh-Hans-CN')
-      else if (key === 'type') r = typeOf(a).localeCompare(typeOf(b), 'zh-Hans-CN')
-      else if (key === 'size') r = (a.size || 0) - (b.size || 0)
-      else if (key === 'mtime') r = (a.mtime || 0) - (b.mtime || 0)
-      if (r === 0) r = String(a.name).localeCompare(String(b.name), 'zh-Hans-CN')
-      return r * dir
-    })
+    if (!state.wholeDisk) {
+      rows.sort((a, b) => {
+        if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
+        let r = 0
+        if (key === 'name') r = String(a.name).localeCompare(String(b.name), 'zh-Hans-CN')
+        else if (key === 'type') r = typeOf(a).localeCompare(typeOf(b), 'zh-Hans-CN')
+        else if (key === 'size') r = (a.size || 0) - (b.size || 0)
+        else if (key === 'mtime') r = (a.mtime || 0) - (b.mtime || 0)
+        if (r === 0) r = String(a.name).localeCompare(String(b.name), 'zh-Hans-CN')
+        return r * dir
+      })
+    }
     drawHead()
 
     const summary = $('browse-summary')
     if (summary) {
-      if (!state.path) summary.textContent = ''
+      if (state.wholeDisk) {
+        summary.textContent = `全盘 ${state.wholeDiskTotal.toLocaleString()} 项（显示 ${rows.length} 项 · ${state.wholeDiskElapsed}ms）· 单击文件夹预览，再点进入`
+      } else if (!state.path) summary.textContent = ''
       else if (isRecCat && state.filterLoading) summary.textContent = `正在扫描「${FILTER_LABELS[state.filter] || state.filter}」…`
       else if (hasRecResult) {
         const lbl = FILTER_LABELS[state.filter] || state.filter
@@ -500,25 +572,38 @@
           ? `${lbl} · 显示前 ${rows.length} 项（含子目录）`
           : `${lbl} · ${rows.length} 项（含子目录）`
       } else if (state.filter !== 'all') summary.textContent = `筛选 ${rows.length} / ${baseRows.length} 项`
-      else summary.textContent = `${rows.filter(r => r.isDir).length} 目录 · ${rows.filter(r => !r.isDir).length} 文件`
+      else summary.textContent = `${rows.filter(r => r.isDir).length} 目录 · ${rows.filter(r => !r.isDir).length} 文件 · 单击文件夹预览，再点进入`
     }
 
-    if (!state.path) {
-      list.append(el('p', { class: 'empty', text: '还没有打开文件夹' }))
+    if (!state.wholeDisk && !state.path) {
+      list.append(el('p', { class: 'empty', text: '请选择上方磁盘盘符开始浏览' }))
     } else if (!rows.length) {
-      const msg = isRecCat && state.filterLoading
-        ? `正在当前目录及子目录中查找${FILTER_LABELS[state.filter] || ''}文件…`
-        : state.filter !== 'all'
-          ? `当前目录及子目录中没有找到${FILTER_LABELS[state.filter] || '匹配'}项`
-          : (state.entries.length ? '这个目录里的项都被隐藏了，点「隐藏项」查看' : '这个目录是空的')
+      const msg = state.wholeDisk
+        ? (state.indexStatus && state.indexStatus.scanning ? '正在建立全盘索引，请稍候…' : '全盘索引暂无匹配项目，可点击上方盘符直接进入对应磁盘')
+        : isRecCat && state.filterLoading
+          ? `正在当前目录及子目录中查找${FILTER_LABELS[state.filter] || ''}文件…`
+          : state.filter !== 'all'
+            ? `当前目录及子目录中没有找到${FILTER_LABELS[state.filter] || '匹配'}项`
+            : (state.entries.length ? '这个目录里的项都被隐藏了，点「隐藏项」查看' : '这个目录是空的')
       list.append(el('p', { class: 'empty', text: msg }))
     } else {
       const norm = s => String(s || '').replace(/\\/g, '/').toLowerCase()
       const stashMap = new Map()
       for (const it of state.items) stashMap.set(norm(it.path), it)
 
+      // 需求 1 核心处理：文件夹第一次点击只在预览区展示其所有文件，再次点击同一文件夹才进入
+      const handleEntryClick = entry => {
+        if (entry.isDir) {
+          if (state.previewDir && state.previewDir.toLowerCase() === entry.path.toLowerCase()) {
+            return openDir(entry.path)
+          }
+          return previewDirInStage(entry.path, entry.name)
+        }
+        return pickFile(entry.path)
+      }
+
       if (state.viewMode === 'grid') {
-        if (state.parent && state.filter === 'all') {
+        if (!state.wholeDisk && state.parent && state.filter === 'all') {
           list.append(el('button', {
             type: 'button', class: 'row dir grid-card parent-card',
             onclick: guard(() => openDir(state.parent)),
@@ -529,7 +614,8 @@
           ]))
         }
         for (const entry of rows) {
-          const active = !entry.isDir && state.file && state.file.path === entry.path
+          const isPreviewDir = entry.isDir && state.previewDir && state.previewDir.toLowerCase() === entry.path.toLowerCase()
+          const active = isPreviewDir || (!entry.isDir && state.file && state.file.path === entry.path)
           const stashed = entry.isDir ? null : (stashMap.get(norm(entry.path)) || null)
           const stashBtn = el('span', {
             class: 'add', role: 'button', tabindex: '0',
@@ -546,18 +632,20 @@
             'aria-current': active ? 'true' : 'false',
             'aria-stashed': stashed ? 'true' : 'false',
             'aria-selected': state.browseSel.has(entry.path) ? 'true' : 'false',
-            title: stashed ? `${entry.path}\n已在暂存区${stashed.group ? `（分组：${stashed.group}）` : '（未分组）'}` : entry.path,
-            onclick: guard(() => entry.isDir ? openDir(entry.path) : pickFile(entry.path)),
+            title: entry.isDir ? `${entry.path}\n单击预览其中所有文件，再次点击进入` : (stashed ? `${entry.path}\n已在暂存区${stashed.group ? `（分组：${stashed.group}）` : '（未分组）'}` : entry.path),
+            onclick: guard(() => handleEntryClick(entry)),
+            ondblclick: entry.isDir ? guard(() => openDir(entry.path)) : undefined,
           }, [
             stashBtn,
+            isPreviewDir ? el('span', { class: 'dir-enter-badge grid-badge', text: '再点进入' }) : null,
             stashed ? el('span', { class: 'stash-badge grid-badge', text: stashed.group || '已暂存' }) : null,
             thumb,
             el('span', { class: 'grid-name', text: entry.name }),
-            el('span', { class: 'grid-meta', text: entry.isDir ? '文件夹' : (entry.relDir ? `${entry.relDir} · ${bytes(entry.size) || typeOf(entry)}` : (bytes(entry.size) || typeOf(entry))) }),
+            el('span', { class: 'grid-meta', text: entry.isDir ? (entry.relDir || '文件夹') : (entry.relDir ? `${entry.relDir} · ${bytes(entry.size) || typeOf(entry)}` : (bytes(entry.size) || typeOf(entry))) }),
           ].filter(Boolean)))
         }
       } else {
-        if (state.parent) {
+        if (!state.wholeDisk && state.parent) {
           list.append(el('button', {
             type: 'button', class: 'row dir',
             onclick: guard(() => openDir(state.parent)),
@@ -571,7 +659,8 @@
           ]))
         }
         for (const entry of rows) {
-          const active = !entry.isDir && state.file && state.file.path === entry.path
+          const isPreviewDir = entry.isDir && state.previewDir && state.previewDir.toLowerCase() === entry.path.toLowerCase()
+          const active = isPreviewDir || (!entry.isDir && state.file && state.file.path === entry.path)
           const stashed = entry.isDir ? null : (stashMap.get(norm(entry.path)) || null)
           const stashBtn = el('span', {
             class: 'add', role: 'button', tabindex: '0',
@@ -586,13 +675,15 @@
             'aria-current': active ? 'true' : 'false',
             'aria-stashed': stashed ? 'true' : 'false',
             'aria-selected': state.browseSel.has(entry.path) ? 'true' : 'false',
-            title: stashed ? `${entry.path}\n已在暂存区${stashed.group ? `（分组：${stashed.group}）` : '（未分组）'}` : entry.path,
-            onclick: guard(() => entry.isDir ? openDir(entry.path) : pickFile(entry.path)),
+            title: entry.isDir ? `${entry.path}\n单击预览其中所有文件，再次点击进入` : (stashed ? `${entry.path}\n已在暂存区${stashed.group ? `（分组：${stashed.group}）` : '（未分组）'}` : entry.path),
+            onclick: guard(() => handleEntryClick(entry)),
+            ondblclick: entry.isDir ? guard(() => openDir(entry.path)) : undefined,
           }, [
             stashBtn,
             el('span', { class: 'ni' }, [Icons.fileIcon(entry.name, entry.isDir, 16)]),
             el('span', { class: 'nm' }, [
               el('span', { class: 'nmt', text: entry.name }),
+              isPreviewDir ? el('span', { class: 'dir-enter-badge', text: '再点进入' }) : null,
               entry.relDir ? el('span', { class: 'rel-dir', text: entry.relDir, title: entry.relDir }) : null,
               stashed ? el('span', { class: 'stash-badge', text: stashed.group ? `已暂存·${stashed.group}` : '已暂存' }) : null,
             ].filter(Boolean)),
@@ -603,7 +694,12 @@
         }
       }
     }
-    $('browse-up').disabled = !upTarget()
+    const canUp = !!upTarget()
+    $('browse-up').disabled = !canUp
+    if ($('browse-head-up')) {
+      $('browse-head-up').disabled = !canUp
+      $('browse-head-up').title = canUp ? `返回上一级 (${state.parent})` : '已在磁盘根目录'
+    }
     if (keepScroll) {
       list.scrollTop = savedScrollTop
     } else if (state.file && state.file.path) {
@@ -784,15 +880,18 @@
     if (state.layout === 'double') {
       const dirs = state.entries.filter(e => e.isDir).length
       const files = state.entries.length - dirs
+      const folderTitle = state.wholeDisk
+        ? '全部磁盘（方案 A 全盘索引）'
+        : ((String(state.path || '').replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).pop()) || state.path || '磁盘目录')
       view.append(el('div', { class: 'hint preview-empty' }, [
-        el('div', { class: 'preview-empty-ico' }, [Icons.fileIcon(state.path || 'folder', true, 40)]),
-        el('h3', { text: tabLabelOf(state.path) || '已打开文件夹' }),
-        el('p', { class: 'preview-empty-path', text: state.path || '' }),
+        el('div', { class: 'preview-empty-ico' }, [state.wholeDisk ? Icons.uiIcon('hardDrive', 38) : Icons.fileIcon(state.path || 'folder', true, 40)]),
+        el('h3', { text: folderTitle }),
+        el('p', { class: 'preview-empty-path', text: state.wholeDisk ? '点击上方盘符直接进入对应磁盘；输入搜索词实时检索全盘' : (state.path || '') }),
         el('div', { class: 'preview-empty-stats' }, [
           el('span', { class: 'stat-chip', text: `${dirs} 个目录` }),
           el('span', { class: 'stat-chip', text: `${files} 个文件` }),
         ]),
-        el('p', { class: 'note', text: state.dirTrunc ? `目录较大，仅展示前 ${state.entries.length} 项（共 ${state.dirTotal} 项）。` : '点击文件列表中的任意文件即可在此实时预览' }),
+        el('p', { class: 'note', text: state.dirTrunc ? `目录较大，仅展示前 ${state.entries.length} 项（共 ${state.dirTotal} 项）。` : '单击文件夹在此处预览其全部文件，再次点击进入；单击文件直接预览内容' }),
       ]))
       return
     }
@@ -880,18 +979,107 @@
     say('已打开文件夹，在左侧点文件即可预览')
   }
 
+  // 页面 UI 偏好持久化（Atoll 沙箱 iframe 为 opaque origin，localStorage 不可用，统一写回后端 prefs.json）
+  // 使用微任务即时合并发送（无 80ms 延迟），防止用户点完「收起暂存区」立刻收起主岛时来不及落盘。
+  let uiSavePending = null
+  let uiSaveScheduled = false
+  function saveUiState(patch) {
+    if (!patch || typeof patch !== 'object') return
+    uiSavePending = { ...(uiSavePending || {}), ...patch }
+    if (uiSaveScheduled) return
+    uiSaveScheduled = true
+    Promise.resolve().then(() => {
+      uiSaveScheduled = false
+      const payload = uiSavePending
+      uiSavePending = null
+      if (payload) void call('ui.save', payload).catch(() => null)
+    })
+  }
+
+  // 需求 1：文件夹一次点击预览其中所有文件（渲染到下方/右侧 #view 预览区），不改变当前目录列表；
+  // 再次点击同一个文件夹（或点「进入此文件夹」/ 双击）才真正进入该文件夹。
+  async function previewDirInStage(targetDir, labelName) {
+    state.previewDir = targetDir
+    state.file = null
+    state.kind = 'dir-preview'
+    saveUiState({ lastPath: state.path || targetDir, lastPreviewDir: targetDir })
+    drawBrowse()
+    drawCrumbs()
+    updateFileMeta()
+
+    const view = clear($('view'))
+    const name = labelName || String(targetDir).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || targetDir
+    view.append(el('p', { role: 'status', text: `正在读取文件夹 ${name} 中的文件…` }))
+
+    const row = await call('preview.tree', { path: targetDir })
+    if (state.previewDir !== targetDir) return
+
+    clear(view)
+    const entries = (row.entries || []).filter(e => state.showHidden || !isHiddenEntry(e))
+    const dirs = entries.filter(e => e.isDir)
+    const files = entries.filter(e => !e.isDir)
+    const totalBytes = files.reduce((acc, f) => acc + (Number(f.size) || 0), 0)
+
+    view.append(el('div', { class: 'dir-preview-head' }, [
+      el('div', { class: 'dir-preview-title' }, [
+        Icons.fileIcon(name, true, 18),
+        el('h2', { text: name }),
+        el('span', { class: 'badge', text: `${dirs.length} 个文件夹 · ${files.length} 个文件${totalBytes ? ` · ${bytes(totalBytes)}` : ''}` }),
+      ]),
+      el('div', { class: 'dir-preview-actions' }, [
+        el('button', {
+          type: 'button',
+          class: 'compact primary',
+          onclick: guard(() => openDir(targetDir)),
+        }, [Icons.uiIcon('folderOpen', 13), el('span', { text: '进入此文件夹' })]),
+        el('button', {
+          type: 'button',
+          class: 'compact',
+          onclick: guard(() => addToStash(targetDir)),
+        }, [Icons.uiIcon('plus', 13), el('span', { text: '加入暂存' })]),
+      ]),
+    ]))
+    view.append(el('p', { class: 'dir-preview-sub', text: `${targetDir}（再次点击左侧该文件夹即可进入）` }))
+
+    if (!entries.length) {
+      view.append(el('p', { class: 'empty', text: '此文件夹为空' }))
+      return
+    }
+
+    const list = el('div', { class: 'filelist dir-preview-list' })
+    for (const item of entries) {
+      list.append(el('button', {
+        type: 'button',
+        class: 'srow',
+        title: item.path,
+        onclick: guard(() => item.isDir ? previewDirInStage(item.path, item.name) : openFile(item.path)),
+        ondblclick: item.isDir ? guard(() => openDir(item.path)) : undefined,
+      }, [
+        el('span', { class: 'si' }, [Icons.fileIcon(item.name, item.isDir, 15)]),
+        el('span', { class: 'nm', text: item.name }),
+        el('span', { class: 'dt', text: when(item.mtime) }),
+        el('span', { class: 'sz', text: item.isDir ? '文件夹' : bytes(item.size) }),
+      ]))
+    }
+    view.append(list)
+  }
+
   async function openDir(target) {
     const row = await call('preview.tree', { path: target })
+    state.wholeDisk = false
     state.path = row.path
     state.parent = row.parent
     state.entries = row.entries
     state.dirTotal = row.total || row.entries.length
     state.dirTrunc = !!row.truncated
     state.file = null
+    state.previewDir = null
     state.kind = ''
+    saveUiState({ lastPath: row.path, lastPreviewDir: '' })
     // 换目录就清空多选：框选的是「这一屏的若干项」，跨目录保留会让人误以为
     // 上一次选中的还在（而且路径已经不在列表里，后续批量操作会很难解释）。
     state.browseSel.clear()
+    if ($('browse-sel-bar')) $('browse-sel-bar').hidden = true
     state.filter = 'all'
     clearFilterCache()
     syncActiveTab(row.path)
@@ -923,7 +1111,9 @@
   async function openFile(target) {
     const row = await call('preview.meta', { path: target })
     if (row.isDir) return openDir(row.path)
+    state.previewDir = null
     state.file = row
+    saveUiState({ lastPath: row.path, lastPreviewDir: '' })
     // 双栏：左栏是文件夹浏览器，预览文件时不能把它的目录列表清掉。
     // 单栏没有左栏，保持原来「目录视图 → 文件视图」的整页切换。
     const inActiveRecFilter = RECURSIVE_FILTERS.has(state.filter) &&
@@ -1561,7 +1751,7 @@
       if (done.roots) state.roots = done.roots
       const target = done.picked || (done.roots && done.roots[0] && done.roots[0].path)
       if (target) {
-        $('jump').hidden = true
+        if ($('jump')) $('jump').hidden = true
         await openFolderAuto(target)
       }
     } catch (error) {
@@ -1623,6 +1813,9 @@
       if (slot) slot.replaceChildren(Icons.uiIcon(collapsedOn ? 'sidebarExpand' : 'sidebarCollapse', 14))
       if (lbl) lbl.textContent = collapsedOn ? '展开暂存' : '暂存栏'
     }
+    if (window.FmPortsUI && typeof window.FmPortsUI.setCompactMode === 'function') {
+      window.FmPortsUI.setCompactMode(!collapsedOn)
+    }
   }
 
   // 拖动分隔条调整文件区与预览区尺寸：vertical 改 --side-h，horizontal 改 --side-w。
@@ -1645,7 +1838,9 @@
 
     const save = () => {
       if (isHoriz()) {
-        try { localStorage.setItem('fm.splitSideW', String(clampSplitW(state.splitSideW))) } catch { /* 忽略 */ }
+        const w = clampSplitW(state.splitSideW)
+        try { localStorage.setItem('fm.splitSideW', String(w)) } catch { /* 忽略 */ }
+        saveUiState({ splitSideW: w })
       } else {
         const height = Math.round(state.sideW) || SIDE_DEFAULT
         call('preview.sideWidth', { width: height }).catch(() => null)
@@ -1728,8 +1923,12 @@
 
   // ---------------------------------------------------------------- 事件绑定
 
-  $('refresh').onclick = guard(() => state.file ? openFile(state.file.path) : (state.path ? openDir(state.path) : bootPreview()))
+  $('refresh').onclick = guard(() => state.previewDir ? previewDirInStage(state.previewDir) : (state.file ? openFile(state.file.path) : (state.wholeDisk ? loadWholeDisk() : (state.path ? openDir(state.path) : loadWholeDisk()))))
   $('browse-refresh').onclick = guard(async () => {
+    if (state.wholeDisk) {
+      await loadWholeDisk()
+      return
+    }
     if (!state.path) return
     const keepFilter = state.filter
     await openDir(state.path)
@@ -1740,22 +1939,26 @@
     }
   })
   $('browse-up').onclick = () => goUp()
-  // 隐藏项开关 + 表头排序 + 视图切换 + 类型筛选 + 标签页 + 顶栏开关
+  if ($('browse-head-up')) $('browse-head-up').onclick = () => goUp()
+  // 隐藏项开关 + 表头排序 + 视图切换 + 类型筛选 + 顶栏开关
   $('browse-hidden').onclick = () => {
     state.showHidden = !state.showHidden
-    if (RECURSIVE_FILTERS.has(state.filter)) void runCategoryFilter(state.filter)
+    if (state.wholeDisk) guard(() => loadWholeDisk())()
+    else if (RECURSIVE_FILTERS.has(state.filter)) void runCategoryFilter(state.filter)
     else drawBrowse()
   }
   if ($('btn-view-list')) $('btn-view-list').onclick = () => {
     if (state.viewMode === 'list') return
     state.viewMode = 'list'
     try { localStorage.setItem('fm.viewMode', 'list') } catch {}
+    saveUiState({ viewMode: 'list' })
     drawBrowse()
   }
   if ($('btn-view-grid')) $('btn-view-grid').onclick = () => {
     if (state.viewMode === 'grid') return
     state.viewMode = 'grid'
     try { localStorage.setItem('fm.viewMode', 'grid') } catch {}
+    saveUiState({ viewMode: 'grid' })
     drawBrowse()
   }
   if ($('browse-filters')) {
@@ -1773,10 +1976,10 @@
       }
     }
   }
-  if ($('btn-new-tab')) $('btn-new-tab').onclick = () => createTab()
   const toggleStash = () => {
     state.stashCollapsed = !state.stashCollapsed
     try { localStorage.setItem('fm.stashCollapsed', state.stashCollapsed ? '1' : '0') } catch {}
+    saveUiState({ stashCollapsed: state.stashCollapsed })
     applyStashCollapsed()
   }
   if ($('btn-toggle-stash')) $('btn-toggle-stash').onclick = toggleStash
@@ -1785,6 +1988,7 @@
   if ($('btn-toggle-split')) $('btn-toggle-split').onclick = () => {
     state.splitMode = state.splitMode === 'horizontal' ? 'vertical' : 'horizontal'
     try { localStorage.setItem('fm.splitMode', state.splitMode) } catch {}
+    saveUiState({ splitMode: state.splitMode })
     applySplitMode()
   }
   for (const btn of $('browse-head').querySelectorAll('button[data-sort]')) {
@@ -1792,16 +1996,22 @@
       const k = btn.dataset.sort
       if (state.sortKey === k) state.sortDir = -state.sortDir
       else { state.sortKey = k; state.sortDir = 1 }
-      drawBrowse()
+      if (state.wholeDisk) guard(() => loadWholeDisk())()
+      else drawBrowse()
     }
   }
-  // 「上一级」：双栏时左栏才是目录浏览的主体，应该以左栏当前位置为准；
-  // 单栏时页面已经被文件视图占据，只能用文件所在目录回退。
+  // 「上一级」：在盘符根目录再退一级时回到全盘索引视图。
   $('up').onclick = () => goUp()
   $('recent-clear').onclick = guard(async () => { const row = await call('preview.forget'); state.recent = row.recent; drawSide() })
-  $('open').onclick = guard(() => openNativeFolder(false))
-  $('pick-native').onclick = guard(async () => { await openNativeFolder(true); drawSide() })
-  $('jump-cancel').onclick = () => { $('jump').hidden = true }
+  if ($('open')) $('open').onclick = guard(() => openNativeFolder(false))
+  if ($('index-rebuild')) $('index-rebuild').onclick = guard(async () => {
+    const res = await call('index.rebuild', { force: true })
+    if (res && res.status) state.indexStatus = res.status
+    drawDriveBar()
+    say('已开始后台重建全盘索引…')
+  })
+  if ($('pick-native')) $('pick-native').onclick = guard(async () => { await openNativeFolder(true); drawSide() })
+  if ($('jump-cancel')) $('jump-cancel').onclick = () => { if ($('jump')) $('jump').hidden = true }
   $('fav-open').onclick = guard(async () => {
     const pop = $('fav-pop')
     if (pop.hidden) {
@@ -1824,11 +2034,11 @@
       pop.hidden = true
     }
   })
-  $('jump-form').onsubmit = event => {
+  if ($('jump-form')) $('jump-form').onsubmit = event => {
     event.preventDefault()
     const value = $('jump-input').value.trim()
     if (!value) return
-    $('jump').hidden = true
+    if ($('jump')) $('jump').hidden = true
     guard(() => openPath(value))()
   }
 
@@ -1847,7 +2057,9 @@
     const view = clear($('view'))
     const count = row ? row.results.length : 0
     let headText
-    if (row && row.source === 'everything') {
+    if (row && row.source === 'arke-index') {
+      headText = `搜索「${query}」：全盘命中 ${row.total} 项，显示 ${count} 项（方案 A 索引 · ${row.elapsedMs || 0}ms）`
+    } else if (row && row.source === 'everything') {
       headText = `搜索「${query}」：找到 ${count} 项（Everything 索引，共匹配 ${row.total} 项）`
       if (row.truncated) headText += `，仅显示前 ${count} 项`
     } else {
@@ -1887,10 +2099,15 @@
       const query = box.value.trim()
       if (clearBtn) clearBtn.hidden = !query
       if (!query) {
-        // 清空搜索：恢复当前目录/文件视图
-        if (state.file) guard(() => openFile(state.file.path))()
+        // 清空搜索：恢复全盘或当前目录/文件视图
+        if (state.wholeDisk) guard(() => loadWholeDisk())()
+        else if (state.file) guard(() => openFile(state.file.path))()
         else if (state.path) guard(() => openDir(state.path))()
         else drawDir()
+        return
+      }
+      if (state.wholeDisk) {
+        guard(() => loadWholeDisk())()
         return
       }
       const seq = ++searchSeq
@@ -1935,24 +2152,82 @@
     state.layout = 'double'
     document.body.dataset.layout = 'double'
     if (Number.isFinite(row.sideW)) state.sideW = row.sideW
+    // 从后端 prefs.json 恢复完整 UI 状态（解决沙箱 iframe 销毁/重建后收起暂存区与上次页签全部丢失的问题）
+    const ui = row.uiState && typeof row.uiState === 'object' ? row.uiState : null
+    if (ui) {
+      if (typeof ui.stashCollapsed === 'boolean') state.stashCollapsed = ui.stashCollapsed
+      if (ui.viewMode === 'list' || ui.viewMode === 'grid') state.viewMode = ui.viewMode
+      if (ui.splitMode === 'horizontal' || ui.splitMode === 'vertical') state.splitMode = ui.splitMode
+      if (Number.isFinite(ui.splitSideW) && ui.splitSideW > 0) state.splitSideW = clampSplitW(ui.splitSideW)
+      if (Number.isFinite(ui.stashW) && ui.stashW > 0) state.stashW = clampFm(ui.stashW)
+      applyStashCollapsed()
+      applySplitMode()
+      applyFmWidth()
+      if (ui.portsSubview && window.FmPortsUI && typeof window.FmPortsUI.setInitialSubview === 'function') {
+        window.FmPortsUI.setInitialSubview(ui.portsSubview)
+      }
+      if (ui.agentSubview && window.FmAgentUI && typeof window.FmAgentUI.setInitialSubview === 'function') {
+        window.FmAgentUI.setInitialSubview(ui.agentSubview)
+      }
+      if (ui.activeMode && ui.activeMode !== 'files') {
+        switchMode(ui.activeMode, { persist: false })
+      }
+    }
     drawSide()
     updatePinBtn()
-    // 打开上次浏览过的目录或文件（持久化在 prefs.json 的 recent[0]）：
-    // 若上次停在预览文件上，openPath 会自动打开其所在目录并恢复预览，避免对文件路径调 preview.tree 报「不是目录」；
-    // 若上次路径已被删/移动，按「父目录 → home → 首个根」逐级兜底，绝不在冷启动弹红框。
-    const last = state.recent[0] || ''
-    const cands = [last, last ? dirOf(last) : '', state.home, state.roots[0]?.path || '']
+    // 改造 2 + 方案 A：拉取本机所有盘符与全盘索引状态，启动直接落入首个盘符（后台持续维护全盘索引供搜索）
+    const [drivesRow, statusRow] = await Promise.all([
+      call('index.drives').catch(() => null),
+      call('index.status').catch(() => null),
+    ])
+    if (drivesRow && Array.isArray(drivesRow.drives)) state.drives = drivesRow.drives
+    if (statusRow && statusRow.status) state.indexStatus = statusRow.status
+    drawDriveBar()
+    // 盘符栏支持鼠标滚轮横向滚动，配合下方滑动条体验更顺滑
+    const dbar = $('drive-bar')
+    if (dbar && !dbar.dataset.wheelBound) {
+      dbar.dataset.wheelBound = '1'
+      dbar.addEventListener('wheel', ev => {
+        if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+          dbar.scrollLeft += ev.deltaY
+          ev.preventDefault()
+        }
+      }, { passive: false })
+    }
+    if (indexPollTimer) clearInterval(indexPollTimer)
+    indexPollTimer = setInterval(() => { void pollIndexStatus() }, 2500)
+
+    // 优先恢复上次浏览的文件或目录（ui.lastPath -> recent[0] -> 父目录 -> 首个盘符 -> home），
+    // 确保 Atoll 收起后再次进入 filemgr 时回到刚才在 E 盘等位置打开的文件/目录，而不是重置回 C 盘。
+    const firstDrive = (state.drives[0] && state.drives[0].root)
+      || (state.roots.find(r => /^[A-Za-z]:\\?$/.test(r.path))?.path)
+      || state.home
+    const last = (ui && ui.lastPath) || state.recent[0] || ''
+    const cands = [last, last ? dirOf(last) : '', firstDrive, state.home, state.roots[0]?.path || '']
       .filter((v, i, arr) => v && arr.indexOf(v) === i)
+
     let opened = false
     for (const target of cands) {
       try {
         await openPath(target)
         opened = true
         break
-      } catch { /* 继续尝试下一个兜底路径 */ }
+      } catch { /* 上次路径不可访问时自动回退下一候选 */ }
     }
-    if (!opened) {
-      clear($('view')).append(el('p', { class: 'note', text: '没有可访问的根目录。' }))
+    if (opened) {
+      // 同步高亮对应盘符，并在盘符栏中滚到可见位置
+      syncActiveTab(state.path || (state.file && state.file.path) || '')
+      const activeChip = $('drive-bar')?.querySelector('.drive-chip.active')
+      if (activeChip && typeof activeChip.scrollIntoView === 'function') {
+        activeChip.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+      }
+      // 若上次停留在单击预览某个子文件夹的状态，一并无缝恢复预览区
+      const lastPreviewDir = ui && ui.lastPreviewDir
+      if (lastPreviewDir && !state.file && state.path) {
+        try { await previewDirInStage(lastPreviewDir) } catch { /* 文件夹已不存在则保持当前目录 */ }
+      }
+    } else {
+      clear($('view')).append(el('p', { class: 'note', text: '没有可访问的磁盘。' }))
       say('就绪')
     }
   }
@@ -2478,60 +2753,213 @@
 
   // ================================================================ 框选 + 拖到暂存区
 
-  // 指针状态机：idle → pending（按下未移动）→ box（空白处拖出选框）/ drag（从行上拖走）。
-  // pending 时原地松手，就交还给原有的 click（打开文件/进入目录），不抢原有交互。
+  // 指针状态机（对标 Arke marquee.rs）：
+  // 1. 起点存为内容坐标（含 scrollTop/scrollLeft），支持框选拖出再缩回实时取消、滚轮/边缘自动滚动不丢项；
+  // 2. 起手一次性缓存所有行的内容坐标盒，框选过程 0 次 getBoundingClientRect，rAF 合帧 + GPU translate3d，稳跑 120fps+；
+  // 3. 支持 Ctrl 反转框选（Arke #1950）、Shift 区间连选、Ctrl+A 全选、Esc 取消本次框选；
+  // 4. 在已选行上拖离列表自动无缝切为搬运拖拽到暂存区，纯点击绝不提前 capture，不干扰单击预览文件夹。
   function wireBrowseSelect() {
     const list = $('browse-list')
     const rubber = $('rubber')
     const stashCol = $('stash-col')
+    const foot = $('browse-foot')
     if (!list || !rubber) return
 
-    const THRESHOLD = 5          // 位移小于它算点击，不算拖动
+    const THRESHOLD = 4
+    const EDGE_ZONE = 38
+    const MAX_SCROLL_PX = 22
     let mode = 'idle'
-    let startX = 0, startY = 0
-    let startRow = null          // 起点落在哪一行（null = 点在空白处）
-    let baseSel = []             // 拖动/框选开始时已有的选择，按住 Shift 时参与累加
+    let startClientX = 0, startClientY = 0
+    let startContentX = 0, startContentY = 0
+    let curClientX = 0, curClientY = 0
+    let listBox = null            // 框选期间缓存的 #browse-list 视口矩形
+    let rowCache = []             // [{ path, node, left, top, right, bottom }] 内容坐标
+    let startRow = null
+    let anchorPath = null         // Shift 区间连选锚点
+    let pendingCollapsePath = null // 点在已多选项上时，若原地松手（未拖拽）则收拢为单选该项
+    let baseSel = new Set()       // 框选/拖拽起点时的已选集合
+    let toggleMode = false        // 按住 Ctrl 框选：反转扫到的项（Arke #1950）
+    let shiftAddMode = false      // 按住 Shift 框选：累加
     let dragPaths = []
     let moved = false
     let suppressClick = false
     let ghost = null
-    let dropGroup = undefined     // 拖拽时命中的分组标签 key（undefined=未命中，回退当前视图）
+    let dropGroup = undefined
+    let rafId = 0
+    let activePointerId = null
 
-    const rows = () => Array.from(list.querySelectorAll('.row[data-path]'))
+    // 底部轻量多选批量操作胶囊（仅在多选 >= 2 或框选完成后出现，不占平常空间）
+    let selBar = $('browse-sel-bar')
+    if (!selBar && foot) {
+      selBar = el('span', { id: 'browse-sel-bar', class: 'browse-sel-bar', hidden: true }, [
+        el('span', { id: 'browse-sel-count', class: 'browse-sel-count' }),
+        el('button', {
+          type: 'button', class: 'ghost tiny browse-sel-stash',
+          title: '把当前框选的全部文件/文件夹批量加入左侧暂存栏',
+          onclick: guard(async () => {
+            const paths = Array.from(state.browseSel)
+            if (!paths.length) return
+            await addManyToStash(paths)
+          }),
+        }, [Icons.uiIcon('plus', 11), el('span', { text: '暂存已选' })]),
+        el('button', {
+          type: 'button', class: 'ghost tiny',
+          title: '清除多选 (Esc)',
+          text: '取消',
+          onclick: () => {
+            state.browseSel.clear()
+    if ($('browse-sel-bar')) $('browse-sel-bar').hidden = true
+            syncSelectionDom()
+          },
+        }),
+      ])
+      foot.append(selBar)
+    }
 
-    // 只改 class，不整片重绘：框选要跟手，重建 DOM 会闪。
-    const paint = () => {
-      for (const node of rows()) {
-        const on = state.browseSel.has(node.dataset.path)
-        node.classList.toggle('sel', on)
-        node.setAttribute('aria-selected', on ? 'true' : 'false')
+    const getRows = () => Array.from(list.querySelectorAll('.row[data-path]'))
+
+    const updateSelBar = () => {
+      if (!selBar) return
+      const n = state.browseSel.size
+      if (n <= 1 && mode !== 'box') {
+        selBar.hidden = true
+        return
+      }
+      selBar.hidden = n === 0
+      const cnt = $('browse-sel-count')
+      if (cnt) cnt.textContent = `已选 ${n} 项`
+    }
+
+    // 仅 diff 真正发生变化的 DOM 节点，避免每帧无谓重绘全部行
+    const syncSelectionDom = (nodes) => {
+      const iter = nodes || getRows()
+      for (const node of iter) {
+        const p = node.dataset.path
+        const want = state.browseSel.has(p)
+        const has = node.classList.contains('sel')
+        if (want !== has) {
+          node.classList.toggle('sel', want)
+          node.setAttribute('aria-selected', want ? 'true' : 'false')
+        }
+      }
+      updateSelBar()
+    }
+
+    // 一次性缓存当前列表所有行的内容坐标（仅在进入框选时执行一次，零回流！）
+    const buildRowCache = () => {
+      listBox = list.getBoundingClientRect()
+      const sl = list.scrollLeft
+      const st = list.scrollTop
+      rowCache = []
+      for (const node of getRows()) {
+        const r = node.getBoundingClientRect()
+        rowCache.push({
+          path: node.dataset.path,
+          node,
+          left: r.left - listBox.left + sl,
+          top: r.top - listBox.top + st,
+          right: r.right - listBox.left + sl,
+          bottom: r.bottom - listBox.top + st,
+        })
       }
     }
 
-    // 框选是**累积**的：扫过即选中，滚轮/自动滚动把行滚出视口后，之前框到的仍保留。
-    // 旧实现每次 pointermove 都用「当前矩形 vs 当前可见行」重算，滚轮一滚，滚出去的行
-    // 就不在矩形范围内，于是被丢掉——表现就是「滚轮后只记录当前框中的」。
-    let boxAccum = null
-    const boxSelect = (rect, additive) => {
-      if (!boxAccum) boxAccum = new Set(additive ? baseSel : [])
-      for (const node of rows()) {
-        const b = node.getBoundingClientRect()
-        // 相交即选中，符合"拖框扫过去就中"的直觉
-        if (!(b.right < rect.left || b.left > rect.right || b.bottom < rect.top || b.top > rect.bottom)) {
-          boxAccum.add(node.dataset.path)
+    const computeAndPaintBox = () => {
+      if (mode !== 'box' || !listBox) return
+
+      // 1. 边缘平滑自动滚动（对标 Arke marquee.rs：越靠近/超出边缘滚得越快）
+      let dyScroll = 0
+      if (curClientY < listBox.top + EDGE_ZONE) {
+        const dist = (listBox.top + EDGE_ZONE) - curClientY
+        dyScroll = -Math.min(MAX_SCROLL_PX, Math.max(2, dist * 0.36))
+      } else if (curClientY > listBox.bottom - EDGE_ZONE) {
+        const dist = curClientY - (listBox.bottom - EDGE_ZONE)
+        dyScroll = Math.min(MAX_SCROLL_PX, Math.max(2, dist * 0.36))
+      }
+      if (dyScroll !== 0) {
+        const prevTop = list.scrollTop
+        list.scrollTop = prevTop + dyScroll
+      }
+
+      // 2. 计算内容坐标系下的精确选框（拖出再缩回立刻取消选中，滚出屏幕的项依然准确计算）
+      const sl = list.scrollLeft
+      const st = list.scrollTop
+      const curContentX = Math.max(0, Math.min(list.scrollWidth, curClientX - listBox.left + sl))
+      const curContentY = Math.max(0, Math.min(list.scrollHeight, curClientY - listBox.top + st))
+
+      const cLeft = Math.min(startContentX, curContentX)
+      const cRight = Math.max(startContentX, curContentX)
+      const cTop = Math.min(startContentY, curContentY)
+      const cBottom = Math.max(startContentY, curContentY)
+
+      // 3. 把选框裁剪在 #browse-list 可视区域内并用 GPU translate3d 绘制（绝不溢出列表边界）
+      const vLeft = Math.max(listBox.left, Math.min(listBox.right, listBox.left + cLeft - sl))
+      const vRight = Math.max(listBox.left, Math.min(listBox.right, listBox.left + cRight - sl))
+      const vTop = Math.max(listBox.top, Math.min(listBox.bottom, listBox.top + cTop - st))
+      const vBottom = Math.max(listBox.top, Math.min(listBox.bottom, listBox.top + cBottom - st))
+      const vW = Math.max(0, vRight - vLeft)
+      const vH = Math.max(0, vBottom - vTop)
+
+      rubber.style.transform = `translate3d(${Math.round(vLeft)}px, ${Math.round(vTop)}px, 0)`
+      rubber.style.width = `${Math.round(vW)}px`
+      rubber.style.height = `${Math.round(vH)}px`
+
+      // 4. 纯数值相交判定（零 DOM 读操作）+ 支持 Ctrl 反转 / Shift 累加 / 普通替换
+      const nextSel = toggleMode || shiftAddMode ? new Set(baseSel) : new Set()
+      for (let i = 0; i < rowCache.length; i++) {
+        const it = rowCache[i]
+        const hit = !(it.right < cLeft || it.left > cRight || it.bottom < cTop || it.top > cBottom)
+        if (!hit) continue
+        if (toggleMode) {
+          if (baseSel.has(it.path)) nextSel.delete(it.path)
+          else nextSel.add(it.path)
+        } else {
+          nextSel.add(it.path)
         }
       }
-      state.browseSel = new Set(boxAccum)
-      paint()
+      state.browseSel = nextSel
+      for (let i = 0; i < rowCache.length; i++) {
+        const it = rowCache[i]
+        const want = nextSel.has(it.path)
+        const has = it.node.classList.contains('sel')
+        if (want !== has) {
+          it.node.classList.toggle('sel', want)
+          it.node.setAttribute('aria-selected', want ? 'true' : 'false')
+        }
+      }
+      updateSelBar()
+    }
+
+    const startRaf = () => {
+      if (rafId) return
+      const tick = () => {
+        rafId = 0
+        if (mode !== 'box') return
+        computeAndPaintBox()
+        // 当鼠标持续按住且处在边缘自动滚动热区时持续驱动下一帧
+        if (listBox && (curClientY < listBox.top + EDGE_ZONE || curClientY > listBox.bottom - EDGE_ZONE)) {
+          rafId = requestAnimationFrame(tick)
+        }
+      }
+      rafId = requestAnimationFrame(tick)
     }
 
     const reset = () => {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0 }
+      if (activePointerId !== null) {
+        try { list.releasePointerCapture(activePointerId) } catch { /* ignore */ }
+        activePointerId = null
+      }
       mode = 'idle'
       dragPaths = []
       startRow = null
-      boxAccum = null
+      pendingCollapsePath = null
+      rowCache = []
+      listBox = null
       rubber.classList.remove('on')
-      rubber.style.cssText = ''
+      rubber.style.transform = ''
+      rubber.style.width = ''
+      rubber.style.height = ''
       delete document.body.dataset.boxing
       delete document.body.dataset.dragging
       if (ghost) { ghost.remove(); ghost = null }
@@ -2539,96 +2967,134 @@
       if (stashCol) stashCol.classList.remove('drop-target')
       dropGroup = undefined
       for (const node of document.querySelectorAll('.stash-tag.drop-hover')) node.classList.remove('drop-hover')
+      updateSelBar()
     }
 
     list.addEventListener('pointerdown', event => {
       if (event.button !== 0) return
       const target = event.target
-      if (target.closest('.add')) return            // ＋ 按钮有自己的 onClick
-      if (target.closest('#browse-head')) return    // 表头是排序按钮
+      if (target.closest('.add')) return
+      if (target.closest('#browse-head')) return
+
       mode = 'pending'
       moved = false
-      startX = event.clientX
-      startY = event.clientY
+      startClientX = curClientX = event.clientX
+      startClientY = curClientY = event.clientY
       startRow = target.closest('.row[data-path]')
-      const additive = event.shiftKey || event.ctrlKey || event.metaKey
+      pendingCollapsePath = null
+
+      const ctrl = event.ctrlKey || event.metaKey
+      const shift = event.shiftKey
+      toggleMode = ctrl
+      shiftAddMode = shift && !ctrl
+
+      // 记录按下前的选择基准（Ctrl 反转框选时以按下前为准，避免先翻转起点行再被框选二次翻转）
+      baseSel = new Set(state.browseSel)
+
       if (startRow) {
         const path = startRow.dataset.path
-        if (additive) {
-          // 按住 Ctrl/Shift：切换这一项的选中状态，其余保留
+        if (shift && anchorPath) {
+          // Shift 区间连选：从锚点行到当前行全部选中
+          const all = getRows()
+          const aIdx = all.findIndex(n => n.dataset.path === anchorPath)
+          const bIdx = all.findIndex(n => n.dataset.path === path)
+          if (aIdx >= 0 && bIdx >= 0) {
+            const [lo, hi] = aIdx <= bIdx ? [aIdx, bIdx] : [bIdx, aIdx]
+            const next = ctrl ? new Set(state.browseSel) : new Set()
+            for (let i = lo; i <= hi; i++) next.add(all[i].dataset.path)
+            state.browseSel = next
+            syncSelectionDom(all)
+            suppressClick = true
+            setTimeout(() => { suppressClick = false }, 0)
+            baseSel = new Set(state.browseSel)
+            return
+          }
+        }
+        if (ctrl) {
           if (state.browseSel.has(path)) state.browseSel.delete(path)
           else state.browseSel.add(path)
-        } else if (!state.browseSel.has(path)) {
-          // 普通左键：只留这一项（保持"选中=当前行"的直觉，也让单击后能直接拖走）
-          state.browseSel = new Set([path])
+          anchorPath = path
+          syncSelectionDom()
+          // Ctrl 单击只切换选中态，不误触发进目录/打开文件
+          suppressClick = true
+          setTimeout(() => { suppressClick = false }, 0)
+        } else {
+          if (!state.browseSel.has(path)) {
+            state.browseSel = new Set([path])
+            syncSelectionDom()
+          } else if (state.browseSel.size > 1) {
+            // 先保留多选以支持直接拖走；若原地松手未拖拽，则在 finish() 里立刻取消其余框选、收拢为单选此项
+            pendingCollapsePath = path
+          }
+          anchorPath = path
         }
-        paint()
-      } else if (!additive) {
+      } else if (!ctrl && !shift) {
         state.browseSel = new Set()
-        paint()
+        baseSel = new Set()
+        syncSelectionDom()
       }
-      baseSel = Array.from(state.browseSel)
-      // 注意：这里【不能】立刻 setPointerCapture。行是 <button>，指针被祖先列表捕获后
-      // WebView2 不再派发行的 click → 真机鼠标点文件夹"没反应"（UIA 的 Invoke 直接派
-      // DOM click，所以测试看着正常）。只有确认是拖动（moved 之后）才捕获，纯点击交还原生 click。
+      // 纯点击不立刻 setPointerCapture，确保行的 click（单击文件夹预览）100% 正常触发
     })
+
+    // 框选期间滚轮滚动列表时，实时重算选框与相交行
+    list.addEventListener('scroll', () => {
+      if (mode === 'box') startRaf()
+    }, { passive: true })
 
     list.addEventListener('pointermove', event => {
       if (mode === 'idle') return
-      const dx = event.clientX - startX
-      const dy = event.clientY - startY
+      curClientX = event.clientX
+      curClientY = event.clientY
+      const dx = curClientX - startClientX
+      const dy = curClientY - startClientY
+
       if (!moved) {
         if (Math.abs(dx) < THRESHOLD && Math.abs(dy) < THRESHOLD) return
         moved = true
-        // 起手先一律进框选：列表里行是铺满的，几乎找不到空白区，
-        // 若一按行就判成"拖到暂存区"，用户就永远框不到东西。
-        // 只有指针真的离开列表、且手里拿着选中项时，下一条 pointermove 才升级成拖拽。
+        buildRowCache()
+        startContentX = startClientX - listBox.left + list.scrollLeft
+        startContentY = startClientY - listBox.top + list.scrollTop
         mode = 'box'
         document.body.dataset.boxing = 'true'
         rubber.classList.add('on')
-        // 框选累计集合在进入框选那一刻定基准：按住 Shift/Ctrl 时从已有选择累加。
-        boxAccum = new Set(event.shiftKey || event.ctrlKey || event.metaKey ? baseSel : [])
-        // 确认是拖动后才捕获指针：保证拖到暂存区上方松手时 pointerup 仍回到列表，
-        // 同时不影响"纯点击不捕获"，让行的 click 正常触发打开/预览。
-        try { list.setPointerCapture(event.pointerId) } catch { /* 老 WebView 不支持就靠冒泡 */ }
+        activePointerId = event.pointerId
+        try { list.setPointerCapture(event.pointerId) } catch { /* ignore */ }
       }
-      // 指针已经拖出列表、且起手处有选中项 → 这一趟是想搬去暂存区，切成拖拽态。
-      const inside = !!document.elementFromPoint(event.clientX, event.clientY)?.closest('#browse-list')
-      if (mode === 'box' && !inside && startRow && state.browseSel.size) {
-        mode = 'drag'
-        // 框选过程改动过 browseSel，升级成拖拽时恢复成"起手那一刻选中的项"，
-        // 否则拖走的会是半路被框到的东西，不是用户按住的那几个。
-        state.browseSel = new Set(baseSel)
-        paint()
-        dragPaths = Array.from(state.browseSel)
-        delete document.body.dataset.boxing
-        rubber.classList.remove('on')
-        rubber.style.cssText = ''
-        document.body.dataset.dragging = 'true'
-        for (const node of rows()) {
-          if (state.browseSel.has(node.dataset.path)) node.classList.add('drag-src')
+
+      // 若起手落在已选行且指针移出列表区域 → 无缝切换为搬运到暂存区
+      const inside = listBox && (
+        curClientX >= listBox.left && curClientX <= listBox.right &&
+        curClientY >= listBox.top && curClientY <= listBox.bottom
+      )
+      if (mode === 'box' && !inside && startRow && (baseSel.size || state.browseSel.size)) {
+        const carry = baseSel.size ? baseSel : state.browseSel
+        if (carry.size) {
+          mode = 'drag'
+          if (rafId) { cancelAnimationFrame(rafId); rafId = 0 }
+          state.browseSel = new Set(carry)
+          syncSelectionDom()
+          dragPaths = Array.from(state.browseSel)
+          delete document.body.dataset.boxing
+          rubber.classList.remove('on')
+          rubber.style.transform = ''
+          rubber.style.width = ''
+          rubber.style.height = ''
+          document.body.dataset.dragging = 'true'
+          for (const node of getRows()) {
+            if (state.browseSel.has(node.dataset.path)) node.classList.add('drag-src')
+          }
+          ghost = el('div', { class: 'drag-ghost', text: dragPaths.length > 1 ? `搬运 ${dragPaths.length} 项` : '搬运到暂存区' })
+          document.body.append(ghost)
         }
-        ghost = el('div', { class: 'drag-ghost', text: dragPaths.length > 1 ? `搬运 ${dragPaths.length} 项` : '搬运到暂存区' })
-        document.body.append(ghost)
       }
+
       if (mode === 'box') {
-        const left = Math.min(startX, event.clientX)
-        const top = Math.min(startY, event.clientY)
-        const width = Math.abs(dx)
-        const height = Math.abs(dy)
-        rubber.style.left = `${left}px`
-        rubber.style.top = `${top}px`
-        rubber.style.width = `${width}px`
-        rubber.style.height = `${height}px`
-        boxSelect({ left, top, right: left + width, bottom: top + height },
-          event.shiftKey || event.ctrlKey || event.metaKey)
+        startRaf()
       } else if (mode === 'drag' && ghost) {
-        ghost.style.left = `${event.clientX + 14}px`
-        ghost.style.top = `${event.clientY + 14}px`
-        const under = document.elementFromPoint(event.clientX, event.clientY)
+        ghost.style.transform = `translate3d(${Math.round(curClientX + 14)}px, ${Math.round(curClientY + 14)}px, 0)`
+        const under = document.elementFromPoint(curClientX, curClientY)
         const over = stashCol && under?.closest('#stash-col')
         if (stashCol) stashCol.classList.toggle('drop-target', !!over)
-        // 命中哪个分组标签，就高亮哪个分组名并把它作为落点；未命中分组标签则回退当前视图分组。
         const hitTag = under && under.closest('.stash-tag[data-group]')
         dropGroup = hitTag ? hitTag.dataset.group : undefined
         for (const node of document.querySelectorAll('.stash-tag.drop-hover')) node.classList.remove('drop-hover')
@@ -2640,14 +3106,20 @@
     const finish = async event => {
       if (mode === 'idle') return
       const was = mode
+      const wasMoved = moved
+      const collapseTo = pendingCollapsePath
       const paths = dragPaths.slice()
-      const group = dropGroup            // 松手前记录命中的分组（reset 会清空）
+      const group = dropGroup
       const dropped = was === 'drag' && !!(
         stashCol && document.elementFromPoint(event.clientX, event.clientY)?.closest('#stash-col')
       )
-      // 拖动/框选结束后浏览器还会补一个 click，必须吃掉它，
-      // 否则把文件拖进暂存区的同时会在预览区把它打开一遍。
-      if (moved) {
+      if (was === 'box') computeAndPaintBox()
+      if (!wasMoved && collapseTo) {
+        // 原地单击了已框选中的某一项：取消多选框选状态，只保留当前单击项
+        state.browseSel = new Set([collapseTo])
+        syncSelectionDom()
+      }
+      if (wasMoved) {
         suppressClick = true
         setTimeout(() => { suppressClick = false }, 0)
       }
@@ -2655,10 +3127,34 @@
       if (dropped && paths.length) await addManyToStash(paths, group)
     }
 
-    list.addEventListener('pointerup', event => { finish(event) })
+    list.addEventListener('pointerup', event => { void finish(event) })
     list.addEventListener('pointercancel', () => { reset() })
 
-    // 捕获阶段拦截那一次补发的 click（行是 button，click 会冒泡到列表）
+    // Esc 取消正在进行的框选或清空多选；Ctrl+A 全选当前列表（输入框聚焦时不劫持）
+    document.addEventListener('keydown', event => {
+      if (activeMode !== 'files') return
+      const tag = (document.activeElement && document.activeElement.tagName) || ''
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (event.key === 'Escape') {
+        if (mode === 'box') {
+          state.browseSel = new Set(baseSel)
+          reset()
+          syncSelectionDom()
+          event.preventDefault()
+        } else if (state.browseSel.size > 0) {
+          state.browseSel.clear()
+    if ($('browse-sel-bar')) $('browse-sel-bar').hidden = true
+          syncSelectionDom()
+        }
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+        const all = getRows()
+        if (!all.length) return
+        event.preventDefault()
+        state.browseSel = new Set(all.map(n => n.dataset.path))
+        syncSelectionDom(all)
+      }
+    })
+
     list.addEventListener('click', event => {
       if (!suppressClick) return
       suppressClick = false
@@ -2694,7 +3190,10 @@
     document.documentElement.style.setProperty('--stash-w', state.stashW + 'px')
     const sp = $('fmsplit'); if (sp) sp.setAttribute('aria-valuenow', String(state.stashW))
   }
-  const saveFm = () => { try { localStorage.setItem('fm.stashW', String(state.stashW)) } catch { /* 存储不可用时忽略 */ } }
+  const saveFm = () => {
+    try { localStorage.setItem('fm.stashW', String(state.stashW)) } catch { /* 存储不可用时忽略 */ }
+    saveUiState({ stashW: state.stashW })
+  }
 
   function wireFmSplit() {
     try {
@@ -3607,18 +4106,20 @@
     }
   }
 
-  function switchMode(mode) {
-    if (!['files', 'ports', 'agents'].includes(mode)) return
+  function switchMode(mode, opts = {}) {
+    if (mode === 'ports') mode = 'github'
+    if (!['files', 'github', 'agents'].includes(mode)) return
     if (lookOpen) toggleLookPane(false)
-    if (activeMode === 'ports' && mode !== 'ports' && window.FmPortsUI) window.FmPortsUI.deactivate()
+    if (activeMode === 'github' && mode !== 'github' && window.FmPortsUI) window.FmPortsUI.deactivate()
     if (activeMode === 'agents' && mode !== 'agents' && window.FmAgentUI) window.FmAgentUI.deactivate()
     activeMode = mode
+    if (opts.persist !== false) saveUiState({ activeMode: mode })
 
     const filesView = $('files-view')
     const portsPane = $('ports-pane')
     const agentsPane = $('agents-pane')
     if (filesView) filesView.hidden = mode !== 'files'
-    if (portsPane) portsPane.hidden = mode !== 'ports'
+    if (portsPane) portsPane.hidden = mode !== 'github'
     if (agentsPane) agentsPane.hidden = mode !== 'agents'
 
     const splitBtn = $('btn-toggle-split')
@@ -3633,7 +4134,7 @@
       }
     }
 
-    if (mode === 'ports' && window.FmPortsUI) window.FmPortsUI.activate()
+    if (mode === 'github' && window.FmPortsUI) window.FmPortsUI.activate()
     else if (mode === 'agents' && window.FmAgentUI) window.FmAgentUI.activate()
   }
 
@@ -3665,6 +4166,8 @@
     copyText: copyPlainText,
     pickFolderDialog: pickFolderViaDialog,
     pickFileDialog: pickFileViaDialog,
+    saveUiState,
+    isStashCollapsed: () => !!state.stashCollapsed,
   }
   window.FmHost = hostFacade
   if (window.FmPortsUI && $('ports-pane')) window.FmPortsUI.init($('ports-pane'), hostFacade)
@@ -3737,7 +4240,7 @@
   function wireSubislandSwitch() {
     const btn = $('btn-toggle-subisland')
     if (!btn) return
-    let enabled = true
+    let enabled = false
     const paintBtn = on => {
       enabled = !!on
       const tip = enabled ? '子灵动岛：已开启（点击关闭）' : '子灵动岛：已关闭（点击开启）'
@@ -3765,7 +4268,7 @@
         btn.disabled = false
       }
     })
-    paintBtn(true)
+    paintBtn(false)
     void loadState()
   }
 

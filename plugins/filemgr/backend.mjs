@@ -10,7 +10,6 @@ import { createPlugin } from './sdk.mjs'
 import { roots, tree, meta, text, office, rawChunk, kindOf, resolveSafe } from './preview.mjs'
 import * as stash from './stash.mjs'
 import { readAppearance, savePatch, saveWallpaper } from './appearance-store.mjs'
-import { scanPorts, killPortProcess, openPortUrl } from './ports.mjs'
 import {
   listGithubApps, discoverGithubApps, checkGithubAppUpdate,
   saveGithubApp, removeGithubApp, toggleFavoriteGithubApp,
@@ -18,6 +17,10 @@ import {
 } from './github-apps.mjs'
 import { scanAgentOutputs, scanJsonCleanup, recycleJsonFiles } from './agent-sessions.mjs'
 import { listScriptsView, updateScriptMeta, archiveScripts, removeArchivedScript } from './script-library.mjs'
+import {
+  startIndexSidecar, stopIndexSidecar, getIndexedDrives,
+  getIndexStatus, triggerIndexRebuild, searchIndexed,
+} from './index-sidecar.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -148,7 +151,8 @@ const clampSide = value => {
 let recent = []
 let favorites = []
 let pinned = []
-let subislandEnabled = true
+// 遵循 Atoll 外部原生窗口 Hook 规范：首次安装默认关闭子灵动岛，由用户在页内手动开启。
+let subislandEnabled = false
 
 function ok(value) { return { ok: true, ...value } }
 function fail(error) { return { ok: false, error: String((error && error.message) || error || '未知错误') } }
@@ -499,9 +503,44 @@ async function filterDirByCategory(targetPath, category, list, showHidden = fals
   return { ...scanned, filter: category }
 }
 
+const DEFAULT_UI_STATE = {
+  stashCollapsed: false,
+  activeMode: 'files',
+  portsSubview: 'ports',
+  agentSubview: 'sessions',
+  viewMode: 'list',
+  splitMode: 'vertical',
+  splitSideW: 360,
+  stashW: 300,
+  lastPath: '',
+  lastPreviewDir: '',
+}
+let uiState = { ...DEFAULT_UI_STATE }
+
+function sanitizeUiStatePatch(raw, base = uiState) {
+  const next = { ...DEFAULT_UI_STATE, ...(base || {}) }
+  if (!raw || typeof raw !== 'object') return next
+  if (typeof raw.stashCollapsed === 'boolean') next.stashCollapsed = raw.stashCollapsed
+  if (raw.activeMode === 'ports') next.activeMode = 'github'
+  else if (['files', 'github', 'agents'].includes(raw.activeMode)) next.activeMode = raw.activeMode
+  if (['ports', 'apps'].includes(raw.portsSubview)) next.portsSubview = raw.portsSubview
+  if (['sessions', 'files', 'json', 'scripts'].includes(raw.agentSubview)) next.agentSubview = raw.agentSubview
+  if (['list', 'grid'].includes(raw.viewMode)) next.viewMode = raw.viewMode
+  if (['vertical', 'horizontal'].includes(raw.splitMode)) next.splitMode = raw.splitMode
+  if (Number.isFinite(Number(raw.splitSideW)) && Number(raw.splitSideW) >= 140 && Number(raw.splitSideW) <= 900) {
+    next.splitSideW = Math.round(Number(raw.splitSideW))
+  }
+  if (Number.isFinite(Number(raw.stashW)) && Number(raw.stashW) >= 180 && Number(raw.stashW) <= 700) {
+    next.stashW = Math.round(Number(raw.stashW))
+  }
+  if (typeof raw.lastPath === 'string') next.lastPath = raw.lastPath.trim().slice(0, 1024)
+  if (typeof raw.lastPreviewDir === 'string') next.lastPreviewDir = raw.lastPreviewDir.trim().slice(0, 1024)
+  return next
+}
+
 async function loadConfig() {
   const raw = await context.storage.read('config', 'prefs.json').catch(() => null)
-  if (!raw) return { roots: [], layout, sideW, recent, favorites, pinned, stash: undefined }
+  if (!raw) return { roots: [], layout, sideW, recent, favorites, pinned, uiState, stash: undefined }
   try {
     const row = JSON.parse(raw)
     if (Array.isArray(row.roots)) extraRoots = row.roots.filter(r => typeof r === 'string' && r.trim()).slice(0, 24)
@@ -511,15 +550,16 @@ async function loadConfig() {
     if (Array.isArray(row.favorites)) favorites = row.favorites.filter(f => f && typeof f.path === 'string').slice(0, MAX_FAVORITES)
     if (Array.isArray(row.pinned)) pinned = row.pinned.filter(f => f && typeof f.path === 'string').slice(0, MAX_PINNED)
     if (typeof row.subisland === 'boolean') subislandEnabled = row.subisland
-    return { roots: extraRoots, layout, sideW, recent, favorites, pinned, subisland: subislandEnabled, stash: row.stash }
-  } catch { return { roots: extraRoots, layout, sideW, recent, favorites, pinned, subisland: subislandEnabled, stash: undefined } }
+    if (row.uiState && typeof row.uiState === 'object') uiState = sanitizeUiStatePatch(row.uiState, DEFAULT_UI_STATE)
+    return { roots: extraRoots, layout, sideW, recent, favorites, pinned, subisland: subislandEnabled, uiState, stash: row.stash }
+  } catch { return { roots: extraRoots, layout, sideW, recent, favorites, pinned, subisland: subislandEnabled, uiState, stash: undefined } }
 }
 
 async function saveConfig() {
   try {
     const raw = await context.storage.read('config', 'prefs.json').catch(() => null)
     const prev = raw ? JSON.parse(raw) : {}
-    // 合并写入：旧的 roots/layout/sideW/recent/favorites/pinned/subisland 恒定覆盖，其他字段（如 stash）保留不变
+    // 合并写入：旧的 roots/layout/sideW/recent/favorites/pinned/subisland/uiState 恒定覆盖，其他字段（如 stash）保留不变
     await context.storage.write('config', 'prefs.json', JSON.stringify({
       ...prev,
       roots: extraRoots,
@@ -529,10 +569,11 @@ async function saveConfig() {
       favorites,
       pinned,
       subisland: subislandEnabled,
+      uiState,
     })).catch(() => {})
   } catch {
     // JSON 解析失败时退化写入（丢弃损坏数据）
-    await context.storage.write('config', 'prefs.json', JSON.stringify({ roots: extraRoots, layout, sideW, recent, favorites, pinned, subisland: subislandEnabled })).catch(() => {})
+    await context.storage.write('config', 'prefs.json', JSON.stringify({ roots: extraRoots, layout, sideW, recent, favorites, pinned, subisland: subislandEnabled, uiState })).catch(() => {})
   }
 }
 
@@ -769,6 +810,9 @@ createPlugin({
     const config = await loadConfig()
     stash.init(() => { setImmediate(() => saveStashConfig()) })
     stash.loadFrom(config.stash)
+    const dataRoot = (ctx && ctx.dataDirectory) || process.env.ATOLL_PLUGIN_DATA || process.env.FISH_PLUGIN_DATA || ''
+    const indexCacheDir = dataRoot ? path.join(dataRoot, 'tmp', 'arke-index') : ''
+    try { startIndexSidecar(indexCacheDir) } catch (_) {}
     console.error('[filemgr] activate start')
 
     // 2.2.0：订阅主 Dock 拖入（独占）。
@@ -827,12 +871,14 @@ createPlugin({
       }
     } catch (e) { logWin('fileDrop.onEvent err', e && e.message) }
 
-    // 常驻小球：交给下面的 dock 状态轮询统一开（等胶囊上报后再开，首次位置就正确）。
-    // 每 250ms 读一次主岛快照：收起→关球、唤回→开球、展开→收球（纯 hook dock.rect）
-    dockStateTimer = setInterval(() => { syncDockState(ctx) }, STATE_POLL_MS)
+    // 仅在用户显式开启子灵动岛时启动主岛状态同步轮询（默认关闭时不创建第二窗口、不轮询）。
+    if (subislandEnabled && !dockStateTimer) {
+      dockStateTimer = setInterval(() => { syncDockState(ctx) }, STATE_POLL_MS)
+    }
   },
   deactivate: async () => {
     // 宿主停用/退出插件时清理后台资源，避免遗留 HTTP 拖出服务或选择对话框的脏状态。
+    try { stopIndexSidecar() } catch { /* 忽略 */ }
     try { stash.closeDragOut() } catch { /* 没有活跃拖出服务时忽略 */ }
     picking.active = false
     picking.picked = null
@@ -850,7 +896,14 @@ createPlugin({
   onError: error => logCrash('onError', error),
   commands: {
     // 根目录与偏好
-    'preview.roots': guard(async () => ({ roots: activeRoots(), layout, sideW, recent, favorites, pinned, home: activeRoots()[0]?.path || '' })),
+    'preview.roots': guard(async () => ({ roots: activeRoots(), layout, sideW, recent, favorites, pinned, uiState, home: activeRoots()[0]?.path || '' })),
+    // 页面 UI 状态持久化（Atoll 沙箱 iframe 为不透明源无法持久化 localStorage，统一经后端落盘到 prefs.json）
+    'ui.get': guard(async () => ({ uiState })),
+    'ui.save': guard(async params => {
+      uiState = sanitizeUiStatePatch(params, uiState)
+      await saveConfig()
+      return { uiState }
+    }),
     'preview.layout': guard(async params => {
       if (params.layout === 'single' || params.layout === 'double') { layout = params.layout; await saveConfig() }
       return { layout }
@@ -970,10 +1023,82 @@ createPlugin({
       return filterDirByCategory(params.path, cat, activeRoots(), !!params.showHidden, params.limit)
     }),
 
-    // 全局文件搜索：有 Everything 走它的索引（秒级全盘），没有则回退 searchFiles 遍历
+    // ── 方案 A 全盘索引侧车（arke-index-cli.exe）───────────────────────────
+    'index.drives': guard(async () => {
+      try {
+        const drives = await getIndexedDrives()
+        return { drives, source: 'arke-index' }
+      } catch {
+        const fallback = activeRoots()
+          .filter(r => /^[A-Za-z]:\\?$/.test(r.path))
+          .map(r => ({
+            letter: r.path.slice(0, 1).toUpperCase(),
+            root: r.path.endsWith('\\') ? r.path : r.path + '\\',
+            label: '',
+            fsType: 'NTFS',
+            kind: 'fixed',
+            totalBytes: 0,
+            freeBytes: 0,
+          }))
+        return { drives: fallback, source: 'fallback' }
+      }
+    }),
+    'index.status': guard(async () => {
+      const status = await getIndexStatus()
+      return { status }
+    }),
+    'index.rebuild': guard(async params => {
+      await triggerIndexRebuild(params?.force !== false)
+      const status = await getIndexStatus().catch(() => null)
+      return { status }
+    }),
+    'index.search': guard(async params => {
+      const res = await searchIndexed({
+        text: String(params?.text || ''),
+        drive: params?.drive || null,
+        category: params?.category || null,
+        showHidden: !!params?.showHidden,
+        sortBy: params?.sortBy || null,
+        sortDir: params?.sortDir || null,
+        offset: Number(params?.offset) || 0,
+        limit: Math.min(500, Math.max(20, Number(params?.limit) || 260)),
+      })
+      return { ...res, source: 'arke-index' }
+    }),
+
+    // 全局文件搜索：优先走内置方案 A（arke-index-cli.exe），其次 Everything，最后回退 searchFiles
     'preview.search': guard(async params => {
       const q = String(params.query || '').trim()
       if (q) {
+        try {
+          const idxRes = await searchIndexed({
+            text: q,
+            drive: params.drive || null,
+            category: params.category || null,
+            showHidden: !!params.showHidden,
+            limit: 300,
+          })
+          if (idxRes && idxRes.totalIndexed > 0) {
+            return {
+              results: (idxRes.hits || []).map(h => ({
+                name: h.name,
+                path: h.path,
+                dir: h.parent,
+                isDir: !!h.isDir,
+                size: Number(h.size) || 0,
+                mtime: Number(h.mtimeMs) || 0,
+              })),
+              total: idxRes.totalMatched || 0,
+              totalIndexed: idxRes.totalIndexed || 0,
+              elapsedMs: idxRes.elapsedMs || 0,
+              scanned: null,
+              dirs: null,
+              truncated: !!idxRes.truncated || (idxRes.totalMatched > (idxRes.hits || []).length),
+              timedOut: false,
+              source: 'arke-index',
+            }
+          }
+        } catch { /* 侧车未就绪时回退 Everything / 实时扫描 */ }
         const via = await searchViaEverything(q, 300)
         if (via) return { ...via, scanned: null, dirs: null, truncated: via.total > via.results.length, timedOut: false }
       }
@@ -1111,6 +1236,7 @@ createPlugin({
       subislandEnabled = next
       await saveConfig()
       if (!next) {
+        if (dockStateTimer) { clearInterval(dockStateTimer); dockStateTimer = 0 }
         if (hereTimer) { clearTimeout(hereTimer); hereTimer = null }
         if (winHandle) {
           const h = winHandle
@@ -1124,6 +1250,9 @@ createPlugin({
         stableCount = 0
         lastOpenErr = ''
         logWin('subisland enabled')
+        if (!dockStateTimer) {
+          dockStateTimer = setInterval(() => { syncDockState(context) }, STATE_POLL_MS)
+        }
         void syncDockState(context, { immediate: true })
       }
       return { enabled: subislandEnabled }
@@ -1143,11 +1272,6 @@ createPlugin({
     'appearance.get': guard(async () => ({ appearance: await readAppearance(context.storage) })),
     'appearance.save': guard(async params => ({ appearance: await savePatch(context.storage, params) })),
     'appearance.wallpaper': guard(async params => ({ appearance: await saveWallpaper(context.storage, params) })),
-
-    // ── 本机占用端口可视化与安全进程管理 ───────────────────────────────────
-    'ports.scan': guard(async params => scanPorts(params || {})),
-    'ports.kill': guard(async params => killPortProcess(params && params.pid)),
-    'ports.openUrl': guard(async params => openPortUrl(params && params.port)),
 
     // ── GitHub 桌面端软件管理（版本更新检测 / 运行状态 / 启动 / 打开目录）───
     'ghApps.list': guard(async params => listGithubApps(context.storage, params || {})),

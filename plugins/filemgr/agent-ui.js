@@ -803,8 +803,9 @@
     renderPreviewPane()
   }
 
-  function switchSubview(next) {
+  function switchSubview(next, persist = true) {
     subview = next
+    if (persist) host?.saveUiState?.({ agentSubview: next })
     render()
     if (next === 'json' && !jsonData) void loadJsonCleanup(false)
     else if (next === 'scripts' && !scriptsData) void loadScripts(false)
@@ -864,9 +865,14 @@
       root = container
       host = hostApi
     },
+    setInitialSubview(v) {
+      if (['sessions', 'files', 'json', 'scripts'].includes(v)) subview = v
+    },
     activate() {
       active = true
-      if (!scanData) void loadScan(false)
+      if (subview === 'json' && !jsonData) void loadJsonCleanup(false)
+      else if (subview === 'scripts' && !scriptsData) void loadScripts(false)
+      else if (!scanData) void loadScan(false)
       else render()
     },
     deactivate() {
